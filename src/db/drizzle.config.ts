@@ -1,7 +1,7 @@
 import { defineConfig } from 'drizzle-kit';
 import * as dotenv from 'dotenv';
 
-dotenv.config();
+dotenv.config({ path: ['.env.local', '.env'] });
 
 const databaseUrl = process.env['DATABASE_URL']?.trim();
 const sqlHost = process.env['SQL_HOST'];

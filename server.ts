@@ -48,7 +48,7 @@ import { validateDeliverySchedule } from './src/shared/orderValidation.ts';
 import { calculateOrderTotals, calculatePromoDiscount } from './src/shared/pricing.ts';
 import type { OrderStatus } from './src/shared/types.ts';
 
-dotenv.config();
+dotenv.config({ path: ['.env.local', '.env'] });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

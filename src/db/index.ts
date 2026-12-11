@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolConfig } from 'pg';
 import * as schema from './schema.ts';
 
-dotenv.config();
+dotenv.config({ path: ['.env.local', '.env'] });
 
 declare global {
   var _postgresPool: Pool | undefined;
