@@ -57,7 +57,7 @@ export default defineConfig(() => {
       },
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [],
         manifest: {
           id: '/',
           name: `${clientConfig.storeName} — Cake Delivery`,
@@ -91,8 +91,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/manifest.webmanifest'],
+          navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//, /^\/manifest\.webmanifest$/],
           runtimeCaching: [
             {
               urlPattern: /^\/src\/assets\/images\/.*/i,

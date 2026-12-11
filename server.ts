@@ -609,43 +609,40 @@ async function startServer() {
     }
   });
 
-  // Dynamic PWA manifest reflecting live white-label store configuration
-  app.get('/manifest.webmanifest', async (_req, res) => {
-    try {
-      const { payload } = await getBootstrapData();
-      const cfg = payload.storeConfig;
-      const storeName = cfg?.storeName || clientConfig.storeName;
-      const shortName = storeName.replace(/\s+/g, '').slice(0, 14) || clientConfig.shortName;
-      const themeColor = cfg?.accentColor || clientConfig.accentColor;
-
-      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.json({
-        id: '/',
-        name: `${storeName} — Cake Delivery`,
-        short_name: shortName,
-        description: cfg?.tagline || clientConfig.description,
-        theme_color: themeColor,
-        background_color: '#FAF8F6',
-        display: 'standalone',
-        orientation: 'portrait',
-        start_url: '/',
-        scope: '/',
-        icons: [
-          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-          {
-            src: '/pwa-maskable-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
-        ],
-      });
-    } catch (error) {
-      console.error('GET /manifest.webmanifest failed:', error);
-      res.status(500).json({ error: 'Unable to load manifest.' });
+  // Dynamic PWA manifest reflecting live white-label store configuration without blocking on cold DB
+  app.get('/manifest.webmanifest', (_req, res) => {
+    if (!cachedBootstrap) {
+      void getBootstrapData().catch(() => {});
     }
+    const cfg = cachedBootstrap?.payload.storeConfig;
+    const storeName = cfg?.storeName || clientConfig.storeName;
+    const shortName = storeName.replace(/\s+/g, '').slice(0, 14) || clientConfig.shortName;
+    const themeColor = cfg?.accentColor || clientConfig.accentColor;
+
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({
+      id: '/',
+      name: `${storeName} — Cake Delivery`,
+      short_name: shortName,
+      description: cfg?.tagline || clientConfig.description,
+      theme_color: themeColor,
+      background_color: '#FAF8F6',
+      display: 'standalone',
+      orientation: 'portrait',
+      start_url: '/',
+      scope: '/',
+      icons: [
+        { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        {
+          src: '/pwa-maskable-512x512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+      ],
+    });
   });
 
   // Cacheable binary image delivery for uploaded product/banner/photo-cake images
@@ -2200,16 +2197,18 @@ async function startServer() {
         setHeaders: (res, filePath) => {
           if (
             filePath.endsWith('sw.js') ||
-            filePath.endsWith('manifest.webmanifest') ||
             filePath.endsWith('index.html')
           ) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=60');
           }
         },
       }),
     );
     app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
