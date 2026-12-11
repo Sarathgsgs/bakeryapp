@@ -1,0 +1,6 @@
+{
+  "name": "Velour Bakes — Cake Delivery",
+  "description": "Swiggy-style installable bakery and cake delivery PWA with custom cake ordering, UPI advance checkout, live order tracking, and Owner management console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
