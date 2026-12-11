@@ -35,7 +35,11 @@ export async function getOrCreateUser(uid: string, email: string, name: string) 
 
     const totalUsersResult = await db.select({ value: count() }).from(users);
     const isFirstUser = Number(totalUsersResult[0]?.value ?? 0) === 0;
-    const role = isFirstUser || isConfiguredOwnerEmail(email) ? 'owner' : 'customer';
+    const hasExplicitOwnerEmails = Boolean(process.env['OWNER_EMAILS']?.trim());
+    const role =
+      isConfiguredOwnerEmail(email) || (!hasExplicitOwnerEmails && isFirstUser)
+        ? 'owner'
+        : 'customer';
 
     const inserted = await db
       .insert(users)

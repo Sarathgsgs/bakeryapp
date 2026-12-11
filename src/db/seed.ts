@@ -1,5 +1,7 @@
 import { count } from 'drizzle-orm';
-import { db } from './index.ts';
+import clientConfig from '../../client.config.json';
+import { DELIVERY_SLOTS } from '../shared/types.ts';
+import { db, pool } from './index.ts';
 import {
   banners,
   categories,
@@ -20,20 +22,235 @@ const IMG = {
 
 let seedPromise: Promise<void> | null = null;
 
+async function ensureTablesExist(): Promise<void> {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS store_config (
+      id serial PRIMARY KEY,
+      store_name text NOT NULL,
+      tagline text NOT NULL,
+      accent_color text NOT NULL DEFAULT '#D92D42',
+      advance_percent integer NOT NULL DEFAULT 50,
+      delivery_fee integer NOT NULL DEFAULT 60,
+      free_delivery_above integer NOT NULL DEFAULT 1499,
+      min_lead_hours integer NOT NULL DEFAULT 4,
+      open_hours text NOT NULL DEFAULT '9:00 AM – 10:00 PM',
+      support_phone text NOT NULL DEFAULT '+91 98401 44210',
+      support_whatsapp text NOT NULL DEFAULT '919840144210',
+      default_city text NOT NULL DEFAULT 'Bengaluru',
+      default_pincode text NOT NULL DEFAULT '560034',
+      delivery_slots jsonb NOT NULL DEFAULT '["10:00 AM – 12:00 PM","12:00 PM – 2:00 PM","2:00 PM – 4:00 PM","4:00 PM – 6:00 PM","6:00 PM – 8:00 PM","8:00 PM – 10:00 PM"]'::jsonb,
+      max_orders_per_slot integer NOT NULL DEFAULT 25,
+      enable_photo_cake boolean NOT NULL DEFAULT true,
+      enable_coupons boolean NOT NULL DEFAULT true,
+      enable_reviews boolean NOT NULL DEFAULT true,
+      updated_at timestamp NOT NULL DEFAULT now()
+    );
+
+    ALTER TABLE store_config ADD COLUMN IF NOT EXISTS default_city text NOT NULL DEFAULT 'Bengaluru';
+    ALTER TABLE store_config ADD COLUMN IF NOT EXISTS default_pincode text NOT NULL DEFAULT '560034';
+    ALTER TABLE store_config ADD COLUMN IF NOT EXISTS delivery_slots jsonb NOT NULL DEFAULT '["10:00 AM – 12:00 PM","12:00 PM – 2:00 PM","2:00 PM – 4:00 PM","4:00 PM – 6:00 PM","6:00 PM – 8:00 PM","8:00 PM – 10:00 PM"]'::jsonb;
+    ALTER TABLE store_config ADD COLUMN IF NOT EXISTS max_orders_per_slot integer NOT NULL DEFAULT 25;
+
+    CREATE TABLE IF NOT EXISTS media_assets (
+      id text PRIMARY KEY,
+      mime_type text NOT NULL,
+      data_base64 text NOT NULL,
+      size_bytes integer NOT NULL,
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id serial PRIMARY KEY,
+      uid text NOT NULL UNIQUE,
+      name text NOT NULL,
+      phone text DEFAULT '',
+      email text NOT NULL,
+      role text NOT NULL DEFAULT 'customer',
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id serial PRIMARY KEY,
+      name text NOT NULL,
+      slug text NOT NULL UNIQUE,
+      description text DEFAULT '',
+      sort_order integer NOT NULL DEFAULT 0,
+      is_active boolean NOT NULL DEFAULT true
+    );
+
+    CREATE TABLE IF NOT EXISTS products (
+      id serial PRIMARY KEY,
+      category_id integer NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      description text NOT NULL,
+      image_url text NOT NULL,
+      base_price integer NOT NULL,
+      is_eggless boolean NOT NULL DEFAULT true,
+      occasion text NOT NULL DEFAULT 'Birthday',
+      tags jsonb NOT NULL DEFAULT '[]'::jsonb,
+      allergens text NOT NULL DEFAULT 'Contains dairy, gluten',
+      lead_time_hours integer NOT NULL DEFAULT 4,
+      rating_avg integer NOT NULL DEFAULT 48,
+      rating_count integer NOT NULL DEFAULT 24,
+      is_popular boolean NOT NULL DEFAULT false,
+      is_new_arrival boolean NOT NULL DEFAULT false,
+      is_available boolean NOT NULL DEFAULT true,
+      is_active boolean NOT NULL DEFAULT true,
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS product_variants (
+      id serial PRIMARY KEY,
+      product_id integer NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      label text NOT NULL,
+      price_delta integer NOT NULL DEFAULT 0,
+      serves text NOT NULL DEFAULT '4–6',
+      is_active boolean NOT NULL DEFAULT true
+    );
+
+    CREATE TABLE IF NOT EXISTS addresses (
+      id serial PRIMARY KEY,
+      user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label text NOT NULL,
+      recipient_name text NOT NULL,
+      phone text NOT NULL,
+      line1 text NOT NULL,
+      line2 text DEFAULT '',
+      city text NOT NULL,
+      pincode text NOT NULL,
+      is_default boolean NOT NULL DEFAULT false,
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS promos (
+      id serial PRIMARY KEY,
+      code text NOT NULL UNIQUE,
+      title text NOT NULL,
+      type text NOT NULL,
+      value integer NOT NULL,
+      min_order integer NOT NULL DEFAULT 500,
+      max_discount integer NOT NULL DEFAULT 300,
+      is_active boolean NOT NULL DEFAULT true
+    );
+
+    CREATE TABLE IF NOT EXISTS banners (
+      id serial PRIMARY KEY,
+      title text NOT NULL,
+      subtitle text NOT NULL,
+      cta_label text NOT NULL DEFAULT 'Order now',
+      promo_code text DEFAULT '',
+      image_url text NOT NULL,
+      sort_order integer NOT NULL DEFAULT 0,
+      is_active boolean NOT NULL DEFAULT true
+    );
+
+    CREATE TABLE IF NOT EXISTS orders (
+      id serial PRIMARY KEY,
+      order_no text NOT NULL UNIQUE,
+      user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      customer_name text NOT NULL,
+      customer_phone text NOT NULL,
+      fulfillment_type text NOT NULL DEFAULT 'delivery',
+      address_snapshot jsonb,
+      delivery_date text NOT NULL,
+      time_slot text NOT NULL,
+      items_snapshot jsonb NOT NULL,
+      subtotal integer NOT NULL,
+      discount integer NOT NULL DEFAULT 0,
+      delivery_fee integer NOT NULL DEFAULT 0,
+      total integer NOT NULL,
+      advance_percent integer NOT NULL DEFAULT 50,
+      advance_amount integer NOT NULL,
+      paid_amount integer NOT NULL DEFAULT 0,
+      balance_due integer NOT NULL,
+      payment_status text NOT NULL DEFAULT 'pending',
+      status text NOT NULL DEFAULT 'placed',
+      customer_notes text DEFAULT '',
+      promo_code text DEFAULT '',
+      decline_reason text DEFAULT '',
+      balance_collected boolean NOT NULL DEFAULT false,
+      created_at timestamp NOT NULL DEFAULT now(),
+      updated_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS order_items (
+      id serial PRIMARY KEY,
+      order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      product_id integer NOT NULL,
+      variant_id integer,
+      name_snapshot text NOT NULL,
+      variant_label text NOT NULL,
+      unit_price integer NOT NULL,
+      qty integer NOT NULL,
+      customisation jsonb NOT NULL DEFAULT '{}'::jsonb
+    );
+
+    CREATE TABLE IF NOT EXISTS order_status_history (
+      id serial PRIMARY KEY,
+      order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      status text NOT NULL,
+      note text DEFAULT '',
+      updated_by text NOT NULL DEFAULT 'system',
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS payments (
+      id serial PRIMARY KEY,
+      order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      razorpay_order_id text NOT NULL,
+      razorpay_payment_id text DEFAULT '',
+      amount integer NOT NULL,
+      method text NOT NULL DEFAULT 'upi_gpay',
+      payment_mode text NOT NULL DEFAULT 'advance',
+      status text NOT NULL DEFAULT 'created',
+      webhook_verified_at timestamp,
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE TABLE IF NOT EXISTS reviews (
+      id serial PRIMARY KEY,
+      order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      product_id integer,
+      user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      customer_name text NOT NULL,
+      rating integer NOT NULL,
+      comment text DEFAULT '',
+      created_at timestamp NOT NULL DEFAULT now()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_products_category_active ON products(category_id, is_active);
+    CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id);
+    CREATE INDEX IF NOT EXISTS idx_addresses_user ON addresses(user_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orders_slot ON orders(delivery_date, time_slot);
+    CREATE INDEX IF NOT EXISTS idx_orders_status_created ON orders(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+    CREATE INDEX IF NOT EXISTS idx_order_history_order ON order_status_history(order_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_order ON payments(order_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_rp_order ON payments(razorpay_order_id);
+    CREATE INDEX IF NOT EXISTS idx_reviews_order ON reviews(order_id);
+  `);
+}
+
 async function runSeedInternal(): Promise<void> {
+  await ensureTablesExist();
   const existingConfig = await db.select({ value: count() }).from(storeConfig);
   if (Number(existingConfig[0]?.value ?? 0) === 0) {
     await db.insert(storeConfig).values({
-      storeName: 'Leo Bakes',
-      tagline: 'Handcrafted Celebration Cakes',
-      accentColor: '#D92D42',
-      advancePercent: 50,
-      deliveryFee: 60,
-      freeDeliveryAbove: 1499,
-      minLeadHours: 4,
-      openHours: '9:00 AM – 10:00 PM',
-      supportPhone: '+91 98401 44210',
-      supportWhatsapp: '919840144210',
+      storeName: clientConfig.storeName,
+      tagline: clientConfig.tagline,
+      accentColor: clientConfig.accentColor,
+      advancePercent: clientConfig.advancePercent,
+      deliveryFee: clientConfig.deliveryFee,
+      freeDeliveryAbove: clientConfig.freeDeliveryAbove,
+      minLeadHours: clientConfig.minLeadHours,
+      openHours: clientConfig.openHours,
+      supportPhone: clientConfig.supportPhone,
+      supportWhatsapp: clientConfig.supportWhatsapp,
+      defaultCity: clientConfig.defaultCity,
+      defaultPincode: clientConfig.defaultPincode,
+      deliverySlots: DELIVERY_SLOTS,
+      maxOrdersPerSlot: clientConfig.maxOrdersPerSlot,
       enablePhotoCake: true,
       enableCoupons: true,
       enableReviews: true,

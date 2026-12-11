@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
+import { ensureSeeded } from '../db/seed.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
 
@@ -36,6 +37,7 @@ export const requireAuth = async (
 
   try {
     const decoded = await adminAuth.verifyIdToken(token);
+    await ensureSeeded();
     req.user = decoded;
     req.dbUser = await getOrCreateUser(
       decoded.uid,

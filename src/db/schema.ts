@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -8,6 +9,8 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
+import clientConfig from '../../client.config.json';
+import { DELIVERY_SLOTS } from '../shared/types.ts';
 
 export interface ItemCustomisation {
   message?: string;
@@ -42,18 +45,30 @@ export const storeConfig = pgTable('store_config', {
   id: serial('id').primaryKey(),
   storeName: text('store_name').notNull(),
   tagline: text('tagline').notNull(),
-  accentColor: text('accent_color').notNull().default('#D92D42'),
-  advancePercent: integer('advance_percent').notNull().default(50),
-  deliveryFee: integer('delivery_fee').notNull().default(60),
-  freeDeliveryAbove: integer('free_delivery_above').notNull().default(1499),
-  minLeadHours: integer('min_lead_hours').notNull().default(4),
-  openHours: text('open_hours').notNull().default('9:00 AM – 10:00 PM'),
-  supportPhone: text('support_phone').notNull().default('+91 98401 44210'),
-  supportWhatsapp: text('support_whatsapp').notNull().default('919840144210'),
+  accentColor: text('accent_color').notNull().default(clientConfig.accentColor),
+  advancePercent: integer('advance_percent').notNull().default(clientConfig.advancePercent),
+  deliveryFee: integer('delivery_fee').notNull().default(clientConfig.deliveryFee),
+  freeDeliveryAbove: integer('free_delivery_above').notNull().default(clientConfig.freeDeliveryAbove),
+  minLeadHours: integer('min_lead_hours').notNull().default(clientConfig.minLeadHours),
+  openHours: text('open_hours').notNull().default(clientConfig.openHours),
+  supportPhone: text('support_phone').notNull().default(clientConfig.supportPhone),
+  supportWhatsapp: text('support_whatsapp').notNull().default(clientConfig.supportWhatsapp),
+  defaultCity: text('default_city').notNull().default(clientConfig.defaultCity),
+  defaultPincode: text('default_pincode').notNull().default(clientConfig.defaultPincode),
+  deliverySlots: jsonb('delivery_slots').$type<string[]>().notNull().default(DELIVERY_SLOTS),
+  maxOrdersPerSlot: integer('max_orders_per_slot').notNull().default(clientConfig.maxOrdersPerSlot),
   enablePhotoCake: boolean('enable_photo_cake').notNull().default(true),
   enableCoupons: boolean('enable_coupons').notNull().default(true),
   enableReviews: boolean('enable_reviews').notNull().default(true),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const mediaAssets = pgTable('media_assets', {
+  id: text('id').primaryKey(),
+  mimeType: text('mime_type').notNull(),
+  dataBase64: text('data_base64').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 export const users = pgTable('users', {
@@ -75,55 +90,67 @@ export const categories = pgTable('categories', {
   isActive: boolean('is_active').notNull().default(true),
 });
 
-export const products = pgTable('products', {
-  id: serial('id').primaryKey(),
-  categoryId: integer('category_id')
-    .references(() => categories.id, { onDelete: 'cascade' })
-    .notNull(),
-  name: text('name').notNull(),
-  description: text('description').notNull(),
-  imageUrl: text('image_url').notNull(),
-  basePrice: integer('base_price').notNull(),
-  isEggless: boolean('is_eggless').notNull().default(true),
-  occasion: text('occasion').notNull().default('Birthday'),
-  tags: jsonb('tags').$type<string[]>().notNull().default([]),
-  allergens: text('allergens').notNull().default('Contains dairy, gluten'),
-  leadTimeHours: integer('lead_time_hours').notNull().default(4),
-  ratingAvg: integer('rating_avg').notNull().default(48), // stored x10 (48 = 4.8)
-  ratingCount: integer('rating_count').notNull().default(24),
-  isPopular: boolean('is_popular').notNull().default(false),
-  isNewArrival: boolean('is_new_arrival').notNull().default(false),
-  isAvailable: boolean('is_available').notNull().default(true),
-  isActive: boolean('is_active').notNull().default(true),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const products = pgTable(
+  'products',
+  {
+    id: serial('id').primaryKey(),
+    categoryId: integer('category_id')
+      .references(() => categories.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    imageUrl: text('image_url').notNull(),
+    basePrice: integer('base_price').notNull(),
+    isEggless: boolean('is_eggless').notNull().default(true),
+    occasion: text('occasion').notNull().default('Birthday'),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
+    allergens: text('allergens').notNull().default('Contains dairy, gluten'),
+    leadTimeHours: integer('lead_time_hours').notNull().default(4),
+    ratingAvg: integer('rating_avg').notNull().default(48), // stored x10 (48 = 4.8)
+    ratingCount: integer('rating_count').notNull().default(24),
+    isPopular: boolean('is_popular').notNull().default(false),
+    isNewArrival: boolean('is_new_arrival').notNull().default(false),
+    isAvailable: boolean('is_available').notNull().default(true),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_products_category_active').on(table.categoryId, table.isActive)],
+);
 
-export const productVariants = pgTable('product_variants', {
-  id: serial('id').primaryKey(),
-  productId: integer('product_id')
-    .references(() => products.id, { onDelete: 'cascade' })
-    .notNull(),
-  label: text('label').notNull(), // '0.5 kg', '1 kg', '1.5 kg', '2 kg'
-  priceDelta: integer('price_delta').notNull().default(0),
-  serves: text('serves').notNull().default('4–6'),
-  isActive: boolean('is_active').notNull().default(true),
-});
+export const productVariants = pgTable(
+  'product_variants',
+  {
+    id: serial('id').primaryKey(),
+    productId: integer('product_id')
+      .references(() => products.id, { onDelete: 'cascade' })
+      .notNull(),
+    label: text('label').notNull(), // '0.5 kg', '1 kg', '1.5 kg', '2 kg'
+    priceDelta: integer('price_delta').notNull().default(0),
+    serves: text('serves').notNull().default('4–6'),
+    isActive: boolean('is_active').notNull().default(true),
+  },
+  (table) => [index('idx_variants_product').on(table.productId)],
+);
 
-export const addresses = pgTable('addresses', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  label: text('label').notNull(),
-  recipientName: text('recipient_name').notNull(),
-  phone: text('phone').notNull(),
-  line1: text('line1').notNull(),
-  line2: text('line2').default(''),
-  city: text('city').notNull(),
-  pincode: text('pincode').notNull(),
-  isDefault: boolean('is_default').notNull().default(false),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const addresses = pgTable(
+  'addresses',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    label: text('label').notNull(),
+    recipientName: text('recipient_name').notNull(),
+    phone: text('phone').notNull(),
+    line1: text('line1').notNull(),
+    line2: text('line2').default(''),
+    city: text('city').notNull(),
+    pincode: text('pincode').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_addresses_user').on(table.userId)],
+);
 
 export const promos = pgTable('promos', {
   id: serial('id').primaryKey(),
@@ -147,91 +174,118 @@ export const banners = pgTable('banners', {
   isActive: boolean('is_active').notNull().default(true),
 });
 
-export const orders = pgTable('orders', {
-  id: serial('id').primaryKey(),
-  orderNo: text('order_no').notNull().unique(),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  customerName: text('customer_name').notNull(),
-  customerPhone: text('customer_phone').notNull(),
-  fulfillmentType: text('fulfillment_type').notNull().default('delivery'), // 'delivery' | 'pickup'
-  addressSnapshot: jsonb('address_snapshot').$type<AddressSnapshot | null>(),
-  deliveryDate: text('delivery_date').notNull(),
-  timeSlot: text('time_slot').notNull(),
-  itemsSnapshot: jsonb('items_snapshot').$type<OrderItemSnapshot[]>().notNull(),
-  subtotal: integer('subtotal').notNull(),
-  discount: integer('discount').notNull().default(0),
-  deliveryFee: integer('delivery_fee').notNull().default(0),
-  total: integer('total').notNull(),
-  advancePercent: integer('advance_percent').notNull().default(50),
-  advanceAmount: integer('advance_amount').notNull(),
-  paidAmount: integer('paid_amount').notNull().default(0),
-  balanceDue: integer('balance_due').notNull(),
-  paymentStatus: text('payment_status').notNull().default('pending'), // 'pending' | 'partial' | 'paid' | 'failed' | 'refunded'
-  status: text('status').notNull().default('placed'),
-  customerNotes: text('customer_notes').default(''),
-  promoCode: text('promo_code').default(''),
-  declineReason: text('decline_reason').default(''),
-  balanceCollected: boolean('balance_collected').notNull().default(false),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const orders = pgTable(
+  'orders',
+  {
+    id: serial('id').primaryKey(),
+    orderNo: text('order_no').notNull().unique(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    customerName: text('customer_name').notNull(),
+    customerPhone: text('customer_phone').notNull(),
+    fulfillmentType: text('fulfillment_type').notNull().default('delivery'), // 'delivery' | 'pickup'
+    addressSnapshot: jsonb('address_snapshot').$type<AddressSnapshot | null>(),
+    deliveryDate: text('delivery_date').notNull(),
+    timeSlot: text('time_slot').notNull(),
+    itemsSnapshot: jsonb('items_snapshot').$type<OrderItemSnapshot[]>().notNull(),
+    subtotal: integer('subtotal').notNull(),
+    discount: integer('discount').notNull().default(0),
+    deliveryFee: integer('delivery_fee').notNull().default(0),
+    total: integer('total').notNull(),
+    advancePercent: integer('advance_percent').notNull().default(50),
+    advanceAmount: integer('advance_amount').notNull(),
+    paidAmount: integer('paid_amount').notNull().default(0),
+    balanceDue: integer('balance_due').notNull(),
+    paymentStatus: text('payment_status').notNull().default('pending'), // 'pending' | 'partial' | 'paid' | 'failed' | 'refunded'
+    status: text('status').notNull().default('placed'),
+    customerNotes: text('customer_notes').default(''),
+    promoCode: text('promo_code').default(''),
+    declineReason: text('decline_reason').default(''),
+    balanceCollected: boolean('balance_collected').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_orders_user_created').on(table.userId, table.createdAt),
+    index('idx_orders_slot').on(table.deliveryDate, table.timeSlot),
+    index('idx_orders_status_created').on(table.status, table.createdAt),
+  ],
+);
 
-export const orderItems = pgTable('order_items', {
-  id: serial('id').primaryKey(),
-  orderId: integer('order_id')
-    .references(() => orders.id, { onDelete: 'cascade' })
-    .notNull(),
-  productId: integer('product_id').notNull(),
-  variantId: integer('variant_id'),
-  nameSnapshot: text('name_snapshot').notNull(),
-  variantLabel: text('variant_label').notNull(),
-  unitPrice: integer('unit_price').notNull(),
-  qty: integer('qty').notNull(),
-  customisation: jsonb('customisation').$type<ItemCustomisation>().notNull().default({}),
-});
+export const orderItems = pgTable(
+  'order_items',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .references(() => orders.id, { onDelete: 'cascade' })
+      .notNull(),
+    productId: integer('product_id').notNull(),
+    variantId: integer('variant_id'),
+    nameSnapshot: text('name_snapshot').notNull(),
+    variantLabel: text('variant_label').notNull(),
+    unitPrice: integer('unit_price').notNull(),
+    qty: integer('qty').notNull(),
+    customisation: jsonb('customisation').$type<ItemCustomisation>().notNull().default({}),
+  },
+  (table) => [index('idx_order_items_order').on(table.orderId)],
+);
 
-export const orderStatusHistory = pgTable('order_status_history', {
-  id: serial('id').primaryKey(),
-  orderId: integer('order_id')
-    .references(() => orders.id, { onDelete: 'cascade' })
-    .notNull(),
-  status: text('status').notNull(),
-  note: text('note').default(''),
-  updatedBy: text('updated_by').notNull().default('system'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const orderStatusHistory = pgTable(
+  'order_status_history',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .references(() => orders.id, { onDelete: 'cascade' })
+      .notNull(),
+    status: text('status').notNull(),
+    note: text('note').default(''),
+    updatedBy: text('updated_by').notNull().default('system'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_order_history_order').on(table.orderId)],
+);
 
-export const payments = pgTable('payments', {
-  id: serial('id').primaryKey(),
-  orderId: integer('order_id')
-    .references(() => orders.id, { onDelete: 'cascade' })
-    .notNull(),
-  razorpayOrderId: text('razorpay_order_id').notNull(),
-  razorpayPaymentId: text('razorpay_payment_id').default(''),
-  amount: integer('amount').notNull(),
-  method: text('method').notNull().default('upi_gpay'),
-  paymentMode: text('payment_mode').notNull().default('advance'), // 'advance' | 'full'
-  status: text('status').notNull().default('created'), // 'created' | 'verified' | 'failed' | 'refunded'
-  webhookVerifiedAt: timestamp('webhook_verified_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const payments = pgTable(
+  'payments',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .references(() => orders.id, { onDelete: 'cascade' })
+      .notNull(),
+    razorpayOrderId: text('razorpay_order_id').notNull(),
+    razorpayPaymentId: text('razorpay_payment_id').default(''),
+    amount: integer('amount').notNull(),
+    method: text('method').notNull().default('upi_gpay'),
+    paymentMode: text('payment_mode').notNull().default('advance'), // 'advance' | 'full'
+    status: text('status').notNull().default('created'), // 'created' | 'verified' | 'failed' | 'refunded'
+    webhookVerifiedAt: timestamp('webhook_verified_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_payments_order').on(table.orderId),
+    index('idx_payments_rp_order').on(table.razorpayOrderId),
+  ],
+);
 
-export const reviews = pgTable('reviews', {
-  id: serial('id').primaryKey(),
-  orderId: integer('order_id')
-    .references(() => orders.id, { onDelete: 'cascade' })
-    .notNull(),
-  productId: integer('product_id'),
-  userId: integer('user_id')
-    .references(() => users.id, { onDelete: 'cascade' })
-    .notNull(),
-  customerName: text('customer_name').notNull(),
-  rating: integer('rating').notNull(),
-  comment: text('comment').default(''),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const reviews = pgTable(
+  'reviews',
+  {
+    id: serial('id').primaryKey(),
+    orderId: integer('order_id')
+      .references(() => orders.id, { onDelete: 'cascade' })
+      .notNull(),
+    productId: integer('product_id'),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    customerName: text('customer_name').notNull(),
+    rating: integer('rating').notNull(),
+    comment: text('comment').default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('idx_reviews_order').on(table.orderId)],
+);
 
 export const categoriesRelations = relations(categories, ({ many }) => ({
   products: many(products),

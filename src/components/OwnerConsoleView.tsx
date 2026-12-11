@@ -25,6 +25,7 @@ import {
   type OrderDTO,
   type OrderStatus,
   type ProductDTO,
+  type PromoDTO,
   type StoreConfigDTO,
 } from '../shared/types.ts';
 import { CakeImage } from './CakeImage.tsx';
@@ -112,7 +113,21 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
 
   // Menu Editor Modal
   const [editingProduct, setEditingProduct] = useState<ProductDTO | 'new' | null>(null);
-  const [productForm, setProductForm] = useState({
+  const [productForm, setProductForm] = useState<{
+    categoryId: number;
+    name: string;
+    description: string;
+    imageUrl: string;
+    basePrice: number;
+    isEggless: boolean;
+    occasion: string;
+    allergens: string;
+    leadTimeHours: number;
+    isPopular: boolean;
+    isNewArrival: boolean;
+    isAvailable: boolean;
+    variants: Array<{ id?: number; label: string; priceDelta: number; serves: string }>;
+  }>({
     categoryId: categories[0]?.id ?? 1,
     name: '',
     description: '',
@@ -125,12 +140,35 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
     isPopular: false,
     isNewArrival: true,
     isAvailable: true,
-    variant1KgDelta: 650,
-    variant15KgDelta: 1250,
+    variants: [
+      { label: '0.5 kg', priceDelta: 0, serves: '4–6' },
+      { label: '1 kg', priceDelta: 650, serves: '8–10' },
+      { label: '1.5 kg', priceDelta: 1250, serves: '12–15' },
+    ],
   });
   const [savingProduct, setSavingProduct] = useState(false);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
+
+  // Categories & Promos Management
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryDesc, setNewCategoryDesc] = useState('');
+  const [ownerPromos, setOwnerPromos] = useState<PromoDTO[]>([]);
+  const [promoForm, setPromoForm] = useState({
+    code: '',
+    title: '',
+    type: 'percent' as 'percent' | 'flat',
+    value: 15,
+    minOrder: 799,
+    maxDiscount: 250,
+  });
+  const [dashboardStats, setDashboardStats] = useState<{
+    newOrders: number;
+    inProgress: number;
+    revenueTotal: number;
+    advanceCollected: number;
+    outOfStockCount: number;
+  } | null>(null);
 
   const handleProductPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -184,6 +222,22 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
   }, [storeConfig]);
 
   useEffect(() => {
+    authFetch('/api/owner/promos')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d?.promos) setOwnerPromos(d.promos);
+      })
+      .catch(() => {});
+
+    authFetch('/api/owner/dashboard')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d?.stats) setDashboardStats(d.stats);
+      })
+      .catch(() => {});
+  }, [orders.length, products.length]);
+
+  useEffect(() => {
     if (selectedOrder) {
       const updated = orders.find((o) => o.id === selectedOrder.id);
       if (updated) setSelectedOrder(updated);
@@ -193,6 +247,15 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
   }, [orders, selectedOrder]);
 
   const stats = useMemo(() => {
+    if (dashboardStats) {
+      return {
+        incoming: dashboardStats.newOrders,
+        inProgress: dashboardStats.inProgress,
+        revenue: dashboardStats.revenueTotal,
+        advanceCollected: dashboardStats.advanceCollected,
+        outOfStock: dashboardStats.outOfStockCount,
+      };
+    }
     const active = orders.filter((o) => !['delivered', 'cancelled'].includes(o.status));
     const incoming = orders.filter((o) => ['placed', 'confirmed'].includes(o.status));
     const revenue = orders
@@ -209,7 +272,7 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
       advanceCollected,
       outOfStock,
     };
-  }, [orders, products]);
+  }, [dashboardStats, orders, products]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -266,12 +329,13 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
         isPopular: false,
         isNewArrival: true,
         isAvailable: true,
-        variant1KgDelta: 650,
-        variant15KgDelta: 1250,
+        variants: [
+          { label: '0.5 kg', priceDelta: 0, serves: '4–6' },
+          { label: '1 kg', priceDelta: 650, serves: '8–10' },
+          { label: '1.5 kg', priceDelta: 1250, serves: '12–15' },
+        ],
       });
     } else {
-      const v1 = prod.variants.find((v) => v.label.includes('1 kg'));
-      const v15 = prod.variants.find((v) => v.label.includes('1.5 kg'));
       setProductForm({
         categoryId: prod.categoryId,
         name: prod.name,
@@ -285,8 +349,15 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
         isPopular: prod.isPopular,
         isNewArrival: prod.isNewArrival,
         isAvailable: prod.isAvailable,
-        variant1KgDelta: v1?.priceDelta ?? Math.round(prod.basePrice * 0.8),
-        variant15KgDelta: v15?.priceDelta ?? Math.round(prod.basePrice * 1.6),
+        variants:
+          prod.variants.length > 0
+            ? prod.variants.map((v) => ({
+                id: v.id,
+                label: v.label,
+                priceDelta: v.priceDelta,
+                serves: v.serves,
+              }))
+            : [{ label: '0.5 kg', priceDelta: 0, serves: '4–6' }],
       });
     }
   };
@@ -310,11 +381,12 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
         isPopular: productForm.isPopular,
         isNewArrival: productForm.isNewArrival,
         isAvailable: productForm.isAvailable,
-        variants: [
-          { label: '0.5 kg', priceDelta: 0, serves: '4–6' },
-          { label: '1 kg', priceDelta: Number(productForm.variant1KgDelta), serves: '8–10' },
-          { label: '1.5 kg', priceDelta: Number(productForm.variant15KgDelta), serves: '12–15' },
-        ],
+        variants: productForm.variants.map((v) => ({
+          ...(v.id ? { id: v.id } : {}),
+          label: v.label.trim() || '0.5 kg',
+          priceDelta: Math.max(0, Number(v.priceDelta) || 0),
+          serves: v.serves.trim() || '4–6',
+        })),
       };
 
       const isNew = editingProduct === 'new';
@@ -397,6 +469,104 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
     }
   };
 
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    try {
+      const res = await authFetch('/api/owner/categories', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newCategoryName.trim(),
+          description: newCategoryDesc.trim(),
+          sortOrder: categories.length + 1,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice(data.error || 'Could not create category.');
+        return;
+      }
+      setNewCategoryName('');
+      setNewCategoryDesc('');
+      await onRefreshBootstrap();
+      setNotice(`Category "${data.category.name}" added.`);
+    } catch {
+      setNotice('Unable to create category.');
+    }
+  };
+
+  const handleDeleteCategory = async (cat: CategoryDTO) => {
+    try {
+      const res = await authFetch(`/api/owner/categories/${cat.id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice(data.error || 'Could not remove category.');
+        return;
+      }
+      await onRefreshBootstrap();
+      setNotice(`Category "${cat.name}" removed.`);
+    } catch {
+      setNotice('Unable to remove category.');
+    }
+  };
+
+  const handleAddPromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promoForm.code.trim() || !promoForm.title.trim()) return;
+    try {
+      const res = await authFetch('/api/owner/promos', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...promoForm,
+          code: promoForm.code.trim().toUpperCase(),
+          value: Number(promoForm.value),
+          minOrder: Number(promoForm.minOrder),
+          maxDiscount: Number(promoForm.maxDiscount),
+          isActive: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice(data.error || 'Could not save promo coupon.');
+        return;
+      }
+      setOwnerPromos((prev) => [...prev, data.promo]);
+      setPromoForm({
+        code: '',
+        title: '',
+        type: 'percent',
+        value: 15,
+        minOrder: 799,
+        maxDiscount: 250,
+      });
+      await onRefreshBootstrap();
+      setNotice(`Coupon ${data.promo.code} created.`);
+    } catch {
+      setNotice('Unable to create coupon.');
+    }
+  };
+
+  const handleTogglePromo = async (promo: PromoDTO) => {
+    const res = await authFetch(`/api/owner/promos/${promo.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive: !promo.isActive }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setOwnerPromos((prev) => prev.map((p) => (p.id === promo.id ? data.promo : p)));
+      await onRefreshBootstrap();
+    }
+  };
+
+  const handleDeletePromo = async (id: number) => {
+    const res = await authFetch(`/api/owner/promos/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setOwnerPromos((prev) => prev.filter((p) => p.id !== id));
+      await onRefreshBootstrap();
+      setNotice('Coupon removed.');
+    }
+  };
+
   const handleSaveStoreConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingConfig(true);
@@ -415,6 +585,10 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
           openHours: configForm.openHours,
           supportPhone: configForm.supportPhone,
           supportWhatsapp: configForm.supportWhatsapp,
+          defaultCity: configForm.defaultCity,
+          defaultPincode: configForm.defaultPincode,
+          deliverySlots: configForm.deliverySlots,
+          maxOrdersPerSlot: Number(configForm.maxOrdersPerSlot),
           enablePhotoCake: configForm.enablePhotoCake,
           enableCoupons: configForm.enableCoupons,
           enableReviews: configForm.enableReviews,
@@ -1021,6 +1195,167 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
               </button>
             </form>
           </section>
+
+          {/* Categories Manager */}
+          <section className="rounded-2xl border border-[#E7E2DC] dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 space-y-4">
+            <h2 className="text-base font-semibold text-[#1C1917] dark:text-neutral-100">
+              Menu Categories ({categories.length})
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {categories.map((cat) => (
+                <div
+                  key={cat.id}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 py-2 text-xs"
+                >
+                  <span className="font-semibold text-[#1C1917] dark:text-neutral-100">{cat.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCategory(cat)}
+                    aria-label={`Remove category ${cat.name}`}
+                    className="text-[#8B837C] hover:text-red-600 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleAddCategory} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#EFEAE4] dark:border-neutral-800">
+              <input
+                type="text"
+                required
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="New category name (e.g. Cupcakes)"
+                className="min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-xs"
+              />
+              <input
+                type="text"
+                value={newCategoryDesc}
+                onChange={(e) => setNewCategoryDesc(e.target.value)}
+                placeholder="Short description (optional)"
+                className="min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-xs"
+              />
+              <button
+                type="submit"
+                className="min-h-[42px] rounded-xl text-xs font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--brand-accent)' }}
+              >
+                Add Category
+              </button>
+            </form>
+          </section>
+
+          {/* Promo Coupons Manager */}
+          <section className="rounded-2xl border border-[#E7E2DC] dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 space-y-4">
+            <h2 className="text-base font-semibold text-[#1C1917] dark:text-neutral-100">
+              Promo Coupons ({ownerPromos.length})
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {ownerPromos.map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-[#E7E2DC] dark:border-neutral-800 p-3 flex flex-col justify-between gap-2"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono-num text-sm font-bold text-[#1C1917] dark:text-neutral-100">
+                        {p.code}
+                      </span>
+                      <span className="text-[11px] font-mono-num text-[#6B6560]">
+                        {p.type === 'percent' ? `${p.value}% off` : `₹${p.value} flat`}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#6B6560] dark:text-neutral-400 mt-1">{p.title}</p>
+                    <p className="text-[11px] text-[#8B837C] mt-1 font-mono-num">
+                      Min ₹{p.minOrder} · Cap ₹{p.maxDiscount}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-[#EFEAE4] dark:border-neutral-800">
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePromo(p)}
+                      className={`font-semibold cursor-pointer ${
+                        p.isActive ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {p.isActive ? 'Active' : 'Paused'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePromo(p.id)}
+                      className="text-red-600 hover:underline cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleAddPromo} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-3 border-t border-[#EFEAE4] dark:border-neutral-800">
+              <input
+                type="text"
+                required
+                value={promoForm.code}
+                onChange={(e) => setPromoForm({ ...promoForm, code: e.target.value.toUpperCase() })}
+                placeholder="CODE (e.g. WELCOME15)"
+                className="min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-xs font-mono-num uppercase"
+              />
+              <input
+                type="text"
+                required
+                value={promoForm.title}
+                onChange={(e) => setPromoForm({ ...promoForm, title: e.target.value })}
+                placeholder="Offer label"
+                className="min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-xs lg:col-span-2"
+              />
+              <select
+                value={promoForm.type}
+                onChange={(e) => setPromoForm({ ...promoForm, type: e.target.value as 'percent' | 'flat' })}
+                className="min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-xs"
+              >
+                <option value="percent">% Percent</option>
+                <option value="flat">₹ Flat</option>
+              </select>
+              <input
+                type="number"
+                required
+                min={1}
+                value={promoForm.value}
+                onChange={(e) => setPromoForm({ ...promoForm, value: Number(e.target.value) })}
+                placeholder="Discount value"
+                className="min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-xs font-mono-num"
+              />
+              <button
+                type="submit"
+                className="min-h-[42px] rounded-xl text-xs font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--brand-accent)' }}
+              >
+                Add Coupon
+              </button>
+              <div className="sm:col-span-2 lg:col-span-6 grid grid-cols-2 gap-2.5">
+                <label className="text-[11px] text-[#6B6560] dark:text-neutral-400 flex items-center gap-2">
+                  <span>Min Order (₹)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={promoForm.minOrder}
+                    onChange={(e) => setPromoForm({ ...promoForm, minOrder: Number(e.target.value) })}
+                    className="w-28 min-h-[36px] rounded-lg border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-2.5 text-xs font-mono-num"
+                  />
+                </label>
+                <label className="text-[11px] text-[#6B6560] dark:text-neutral-400 flex items-center gap-2">
+                  <span>Max Discount Cap (₹)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={promoForm.maxDiscount}
+                    onChange={(e) => setPromoForm({ ...promoForm, maxDiscount: Number(e.target.value) })}
+                    className="w-28 min-h-[36px] rounded-lg border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-2.5 text-xs font-mono-num"
+                  />
+                </label>
+              </div>
+            </form>
+          </section>
         </div>
       )}
 
@@ -1130,6 +1465,57 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                   className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm"
                 />
               </div>
+              <div>
+                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">
+                  WhatsApp Number (digits with country code)
+                </label>
+                <input
+                  type="text"
+                  value={configForm.supportWhatsapp}
+                  onChange={(e) => setConfigForm({ ...configForm, supportWhatsapp: e.target.value })}
+                  placeholder="919840144210"
+                  className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">
+                  Default Delivery City
+                </label>
+                <input
+                  type="text"
+                  value={configForm.defaultCity}
+                  onChange={(e) => setConfigForm({ ...configForm, defaultCity: e.target.value })}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">
+                  Default Pincode
+                </label>
+                <input
+                  type="text"
+                  value={configForm.defaultPincode}
+                  onChange={(e) => setConfigForm({ ...configForm, defaultPincode: e.target.value })}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">
+                Delivery Time Slots (one per line)
+              </label>
+              <textarea
+                rows={4}
+                value={(configForm.deliverySlots ?? []).join('\n')}
+                onChange={(e) =>
+                  setConfigForm({
+                    ...configForm,
+                    deliverySlots: e.target.value.split('\n').map((s) => s.trim()).filter(Boolean),
+                  })
+                }
+                className="w-full rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 p-3 text-xs font-mono-num"
+              />
             </div>
           </section>
 
@@ -1186,6 +1572,19 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                   max={48}
                   value={configForm.minLeadHours}
                   onChange={(e) => setConfigForm({ ...configForm, minLeadHours: Number(e.target.value) })}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">
+                  Max Orders Per Delivery Slot
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={configForm.maxOrdersPerSlot}
+                  onChange={(e) => setConfigForm({ ...configForm, maxOrdersPerSlot: Number(e.target.value) })}
                   className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
                 />
               </div>
@@ -1366,7 +1765,7 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">0.5 kg Base Price (₹)</label>
+                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">Starting Base Price (₹)</label>
                 <input
                   type="number"
                   required
@@ -1377,17 +1776,6 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">1 kg Price Delta (+₹)</label>
-                <input
-                  type="number"
-                  required
-                  min={0}
-                  value={productForm.variant1KgDelta}
-                  onChange={(e) => setProductForm({ ...productForm, variant1KgDelta: Number(e.target.value) })}
-                  className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
-                />
-              </div>
-              <div className="sm:col-span-2">
                 <label className="text-xs font-medium text-[#57524E] dark:text-neutral-400 block mb-1">Lead Time (hrs)</label>
                 <input
                   type="number"
@@ -1397,6 +1785,85 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                   onChange={(e) => setProductForm({ ...productForm, leadTimeHours: Number(e.target.value) })}
                   className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
                 />
+              </div>
+              <div className="sm:col-span-2 space-y-2 rounded-2xl border border-[#E7E2DC] dark:border-neutral-800 p-3 bg-[#FAF8F6] dark:bg-neutral-950">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#1C1917] dark:text-neutral-100">
+                    Cake Weight Options
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProductForm((prev) => ({
+                        ...prev,
+                        variants: [
+                          ...prev.variants,
+                          { label: '2 kg', priceDelta: Math.round(prev.basePrice * 2), serves: '18–22' },
+                        ],
+                      }))
+                    }
+                    className="text-xs font-semibold cursor-pointer"
+                    style={{ color: 'var(--brand-accent)' }}
+                  >
+                    + Add Weight
+                  </button>
+                </div>
+                {productForm.variants.map((v, idx) => (
+                  <div key={v.id ?? `v-${idx}`} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      required
+                      value={v.label}
+                      onChange={(e) => {
+                        const next = [...productForm.variants];
+                        next[idx] = { ...v, label: e.target.value };
+                        setProductForm({ ...productForm, variants: next });
+                      }}
+                      placeholder="1 kg"
+                      className="col-span-4 min-h-[38px] rounded-lg border border-[#E7E2DC] dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      value={v.priceDelta}
+                      onChange={(e) => {
+                        const next = [...productForm.variants];
+                        next[idx] = { ...v, priceDelta: Number(e.target.value) };
+                        setProductForm({ ...productForm, variants: next });
+                      }}
+                      placeholder="+₹ delta"
+                      className="col-span-4 min-h-[38px] rounded-lg border border-[#E7E2DC] dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 text-xs font-mono-num"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={v.serves}
+                      onChange={(e) => {
+                        const next = [...productForm.variants];
+                        next[idx] = { ...v, serves: e.target.value };
+                        setProductForm({ ...productForm, variants: next });
+                      }}
+                      placeholder="8–10"
+                      className="col-span-3 min-h-[38px] rounded-lg border border-[#E7E2DC] dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 text-xs"
+                    />
+                    {productForm.variants.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label="Remove weight"
+                        onClick={() =>
+                          setProductForm({
+                            ...productForm,
+                            variants: productForm.variants.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="col-span-1 text-[#8B837C] hover:text-red-600 flex justify-center cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
               <div className="sm:col-span-2 flex flex-wrap gap-4 pt-1 text-xs">
                 <label className="inline-flex items-center gap-2 cursor-pointer">

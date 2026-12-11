@@ -1,0 +1,19 @@
+{
+  "storeName": "Leo Bakes",
+  "shortName": "LeoBakes",
+  "tagline": "Handcrafted Celebration Cakes",
+  "description": "Custom handcrafted cake ordering with UPI advance checkout and live baking tracker.",
+  "orderPrefix": "LB",
+  "defaultCity": "Bengaluru",
+  "defaultPincode": "560034",
+  "accentColor": "#D92D42",
+  "openHours": "9:00 AM – 10:00 PM",
+  "supportPhone": "+91 98401 44210",
+  "supportWhatsapp": "919840144210",
+  "advancePercent": 50,
+  "deliveryFee": 60,
+  "freeDeliveryAbove": 1499,
+  "minLeadHours": 4,
+  "maxOrdersPerSlot": 25
+}
+

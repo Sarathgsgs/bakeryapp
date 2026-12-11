@@ -18,7 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
+import { applyBrandPaletteToDocument } from './shared/colorTheme.ts';
 import {
+  DEFAULT_STORE_CONFIG,
   formatInr,
   getOrderStatusLabel,
   type AddressDTO,
@@ -42,23 +44,6 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAControls.tsx
 
 type CustomerTab = 'home' | 'search' | 'cart' | 'orders' | 'profile';
 
-const DEFAULT_CONFIG: StoreConfigDTO = {
-  id: 1,
-  storeName: 'Leo Bakes',
-  tagline: 'Handcrafted Celebration Cakes',
-  accentColor: '#D92D42',
-  advancePercent: 50,
-  deliveryFee: 60,
-  freeDeliveryAbove: 1499,
-  minLeadHours: 4,
-  openHours: '9:00 AM – 10:00 PM',
-  supportPhone: '+91 98401 44210',
-  supportWhatsapp: '919840144210',
-  enablePhotoCake: true,
-  enableCoupons: true,
-  enableReviews: true,
-};
-
 function loadJsonStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -74,7 +59,7 @@ export default function App() {
   const [customerTab, setCustomerTab] = useState<CustomerTab>('home');
   const [ownerSection, setOwnerSection] = useState<OwnerSection>('dashboard');
 
-  const [storeConfig, setStoreConfig] = useState<StoreConfigDTO>(DEFAULT_CONFIG);
+  const [storeConfig, setStoreConfig] = useState<StoreConfigDTO>(DEFAULT_STORE_CONFIG);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [products, setProducts] = useState<ProductDTO[]>([]);
   const [banners, setBanners] = useState<BannerDTO[]>([]);
@@ -123,15 +108,15 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Sync brand accent CSS variable & document title dynamically for white-label demo
+  // Sync brand accent CSS variables & document title dynamically for white-label stores
   useEffect(() => {
-    document.documentElement.style.setProperty('--brand-accent', storeConfig.accentColor);
+    applyBrandPaletteToDocument(storeConfig.accentColor, isDark);
     document.title = `${storeConfig.storeName} — Cake Delivery`;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
       themeMeta.setAttribute('content', storeConfig.accentColor);
     }
-  }, [storeConfig]);
+  }, [storeConfig, isDark]);
 
   // Persist cart & wishlist locally for offline continuity
   useEffect(() => {
@@ -223,8 +208,12 @@ export default function App() {
       authenticateSocket();
     });
 
+    let menuJitterTimer: number | null = null;
     socket.on('menu.updated', () => {
-      fetchBootstrap();
+      if (menuJitterTimer) window.clearTimeout(menuJitterTimer);
+      menuJitterTimer = window.setTimeout(() => {
+        fetchBootstrap();
+      }, 200 + Math.floor(Math.random() * 1000));
     });
 
     socket.on('store.updated', (updatedCfg: StoreConfigDTO) => {
@@ -272,6 +261,7 @@ export default function App() {
     });
 
     return () => {
+      if (menuJitterTimer) window.clearTimeout(menuJitterTimer);
       unsubAuth();
       socket.disconnect();
     };
@@ -307,10 +297,23 @@ export default function App() {
 
   const handleSignIn = async () => {
     try {
-      await signInWithGoogle();
-      showToast('Signed in successfully.');
-    } catch (err) {
+      const result = await signInWithGoogle();
+      if (result) {
+        showToast('Signed in successfully.');
+      }
+    } catch (err: unknown) {
       console.error('Sign in cancelled or failed:', err);
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast('Google sign-in was cancelled.');
+      } else if (code === 'auth/unauthorized-domain') {
+        showToast(
+          'This domain is not authorized in Firebase Auth. Add it in Firebase Console -> Authentication -> Authorized domains.',
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : 'Unable to sign in right now.';
+        showToast(msg);
+      }
     }
   };
 
@@ -374,6 +377,16 @@ export default function App() {
     setSelectedOrderId(order.id);
     setCustomerTab('orders');
     showToast(`Order ${order.orderNo} placed! Awaiting owner confirmation.`);
+  };
+
+  const handleOrderPendingPayment = (order: OrderDTO) => {
+    setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+    if (user?.role === 'owner') {
+      setOwnerOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+    }
+    setSelectedOrderId(order.id);
+    setCustomerTab('orders');
+    showToast(`Order ${order.orderNo} saved — complete UPI payment from Orders.`);
   };
 
   const handleOrderUpdated = (updated: OrderDTO) => {
@@ -456,7 +469,10 @@ export default function App() {
             }}
             className="absolute top-2.5 right-2.5 h-9 w-9 rounded-full bg-white/90 dark:bg-neutral-900/90 backdrop-blur-xs flex items-center justify-center text-[#57524E] dark:text-neutral-200 hover:scale-105 transition-transform cursor-pointer"
           >
-            <Heart className={`h-4 w-4 ${wished ? 'fill-[#D92D42] text-[#D92D42]' : ''}`} />
+            <Heart
+              className="h-4 w-4"
+              style={wished ? { fill: 'var(--brand-accent)', color: 'var(--brand-accent)' } : undefined}
+            />
           </button>
         </div>
 
@@ -684,6 +700,7 @@ export default function App() {
             onSignIn={handleSignIn}
             onAddressCreated={(addr) => setAddresses((prev) => [addr, ...prev])}
             onOrderCompleted={handleOrderCompleted}
+            onOrderPendingPayment={handleOrderPendingPayment}
             onBrowseMenu={() => setCustomerTab('home')}
           />
         ) : customerTab === 'orders' ? (

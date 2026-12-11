@@ -1,3 +1,5 @@
+import clientConfig from '../../client.config.json';
+
 export type OrderStatus =
   | 'placed'
   | 'confirmed'
@@ -22,6 +24,10 @@ export interface StoreConfigDTO {
   openHours: string;
   supportPhone: string;
   supportWhatsapp: string;
+  defaultCity: string;
+  defaultPincode: string;
+  deliverySlots: string[];
+  maxOrdersPerSlot: number;
   enablePhotoCake: boolean;
   enableCoupons: boolean;
   enableReviews: boolean;
@@ -238,7 +244,7 @@ export function getOrderStatusLabel(status: OrderStatus): string {
 }
 
 export const BRAND_THEME_PRESETS = [
-  { name: 'Leo Bakes', accent: '#D92D42', tagline: 'Handcrafted Celebration Cakes' },
+  { name: clientConfig.storeName, accent: clientConfig.accentColor, tagline: clientConfig.tagline },
   { name: 'Amber Patisserie', accent: '#B45309', tagline: 'Small-Batch Artisan Boulangerie' },
   { name: 'Mulberry Crumb', accent: '#831843', tagline: 'Bespoke Couture Cake Studio' },
   { name: 'Pistachio House', accent: '#1F6F54', tagline: 'Fresh Eggless Cakes & Desserts' },
@@ -252,6 +258,27 @@ export const DELIVERY_SLOTS = [
   '6:00 PM – 8:00 PM',
   '8:00 PM – 10:00 PM',
 ];
+
+export const DEFAULT_STORE_CONFIG: StoreConfigDTO = {
+  id: 1,
+  storeName: clientConfig.storeName,
+  tagline: clientConfig.tagline,
+  accentColor: clientConfig.accentColor,
+  advancePercent: clientConfig.advancePercent,
+  deliveryFee: clientConfig.deliveryFee,
+  freeDeliveryAbove: clientConfig.freeDeliveryAbove,
+  minLeadHours: clientConfig.minLeadHours,
+  openHours: clientConfig.openHours,
+  supportPhone: clientConfig.supportPhone,
+  supportWhatsapp: clientConfig.supportWhatsapp,
+  defaultCity: clientConfig.defaultCity,
+  defaultPincode: clientConfig.defaultPincode,
+  deliverySlots: DELIVERY_SLOTS,
+  maxOrdersPerSlot: clientConfig.maxOrdersPerSlot,
+  enablePhotoCake: true,
+  enableCoupons: true,
+  enableReviews: true,
+};
 
 export function formatInr(amount: number): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;

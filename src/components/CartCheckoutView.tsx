@@ -1,22 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
-  CheckCircle2,
   ChevronRight,
   Clock,
-  CreditCard,
   MapPin,
   Minus,
   Plus,
   ShieldCheck,
-  Smartphone,
   Store,
   Tag,
   Trash2,
   Truck,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
+import { runRazorpayLiveCheckout } from '../lib/razorpayCheckout.ts';
+import {
+  getAvailableSlotsForDate,
+  getEarliestValidSchedule,
+  getStoreDateString,
+} from '../shared/orderValidation.ts';
+import { calculateOrderTotals } from '../shared/pricing.ts';
 import {
   DELIVERY_SLOTS,
   formatInr,
@@ -25,10 +29,10 @@ import {
   type OrderDTO,
   type PromoDTO,
   type StoreConfigDTO,
-  type UpiMethod,
   type UserProfileDTO,
 } from '../shared/types.ts';
 import { CakeImage } from './CakeImage.tsx';
+import { PaymentCheckoutModal, type ActivePaymentSession } from './PaymentCheckoutModal.tsx';
 
 interface CartCheckoutViewProps {
   cart: CartItem[];
@@ -43,26 +47,9 @@ interface CartCheckoutViewProps {
   onSignIn: () => Promise<void>;
   onAddressCreated: (addr: AddressDTO) => void;
   onOrderCompleted: (order: OrderDTO) => void;
+  onOrderPendingPayment: (order: OrderDTO) => void;
   onBrowseMenu: () => void;
 }
-
-function getDefaultDeliveryDate(minLeadHours: number): string {
-  const now = new Date();
-  const target = new Date(now.getTime() + Math.max(minLeadHours, 4) * 3600 * 1000);
-  // If past 4 PM for next-day slots, advance to tomorrow
-  if (now.getHours() >= 16 && target.getDate() === now.getDate()) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.toISOString().slice(0, 10);
-}
-
-const UPI_APPS: Array<{ id: UpiMethod; name: string; sub: string }> = [
-  { id: 'upi_gpay', name: 'Google Pay', sub: 'Instant UPI intent' },
-  { id: 'upi_phonepe', name: 'PhonePe', sub: 'UPI & wallet' },
-  { id: 'upi_paytm', name: 'Paytm UPI', sub: 'UPI intent' },
-  { id: 'upi_bhim', name: 'BHIM / Any UPI', sub: 'Bank UPI app' },
-  { id: 'card', name: 'Card / Netbanking', sub: 'Fallback checkout' },
-];
 
 export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   cart,
@@ -77,11 +64,22 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   onSignIn,
   onAddressCreated,
   onOrderCompleted,
+  onOrderPendingPayment,
   onBrowseMenu,
 }) => {
+  const configuredSlots =
+    storeConfig.deliverySlots && storeConfig.deliverySlots.length > 0
+      ? storeConfig.deliverySlots
+      : DELIVERY_SLOTS;
+
   const maxLeadHours = useMemo(
-    () => Math.max(storeConfig.minLeadHours, ...cart.map((c) => c.leadTimeHours), 4),
+    () => Math.max(storeConfig.minLeadHours, ...cart.map((c) => c.leadTimeHours), 1),
     [cart, storeConfig.minLeadHours],
+  );
+
+  const initialSchedule = useMemo(
+    () => getEarliestValidSchedule(configuredSlots, maxLeadHours),
+    [configuredSlots, maxLeadHours],
   );
 
   const [fulfillmentType, setFulfillmentType] = useState<'delivery' | 'pickup'>('delivery');
@@ -95,16 +93,27 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
     phone: user?.phone ?? '',
     line1: '',
     line2: '',
-    city: 'Bengaluru',
-    pincode: '560034',
+    city: storeConfig.defaultCity || 'Bengaluru',
+    pincode: storeConfig.defaultPincode || '560034',
   });
 
   const [customerName, setCustomerName] = useState(user?.name ?? '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone ?? '');
-  const [deliveryDate, setDeliveryDate] = useState(() => getDefaultDeliveryDate(maxLeadHours));
-  const [timeSlot, setTimeSlot] = useState(DELIVERY_SLOTS[3]);
+  const [deliveryDate, setDeliveryDate] = useState(() => initialSchedule.deliveryDate);
+  const [timeSlot, setTimeSlot] = useState(() => initialSchedule.timeSlot);
   const [customerNotes, setCustomerNotes] = useState('');
   const [paymentMode, setPaymentMode] = useState<'advance' | 'full'>('advance');
+
+  const availableSlots = useMemo(
+    () => getAvailableSlotsForDate(deliveryDate, configuredSlots, maxLeadHours),
+    [deliveryDate, configuredSlots, maxLeadHours],
+  );
+
+  useEffect(() => {
+    if (availableSlots.length > 0 && !availableSlots.includes(timeSlot)) {
+      setTimeSlot(availableSlots[0]);
+    }
+  }, [availableSlots, timeSlot]);
 
   const [promoInput, setPromoInput] = useState(initialPromoCode);
   const [appliedPromo, setAppliedPromo] = useState<{ code: string; discount: number } | null>(null);
@@ -113,16 +122,8 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
-  // Active UPI Payment Modal state
-  const [paymentSheet, setPaymentSheet] = useState<{
-    order: OrderDTO;
-    razorpayOrderId: string;
-    amount: number;
-    fullTotal: number;
-  } | null>(null);
-  const [selectedUpi, setSelectedUpi] = useState<UpiMethod>('upi_gpay');
-  const [verifyingPayment, setVerifyingPayment] = useState(false);
-  const [paymentFailure, setPaymentFailure] = useState<string | null>(null);
+  // Active Test UPI Payment Modal state
+  const [paymentSheet, setPaymentSheet] = useState<ActivePaymentSession | null>(null);
 
   const subtotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0),
@@ -130,16 +131,28 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   );
 
   const discount = appliedPromo?.discount ?? 0;
-  const deliveryFee =
-    fulfillmentType === 'pickup'
-      ? 0
-      : subtotal >= storeConfig.freeDeliveryAbove
-        ? 0
-        : storeConfig.deliveryFee;
-  const total = Math.max(0, subtotal - discount + deliveryFee);
-  const advancePayable =
-    paymentMode === 'full' ? total : Math.ceil((total * storeConfig.advancePercent) / 100);
-  const balanceOnDelivery = Math.max(0, total - advancePayable);
+  const pricing = useMemo(
+    () =>
+      calculateOrderTotals({
+        subtotal,
+        discount,
+        fulfillmentType,
+        deliveryFee: storeConfig.deliveryFee,
+        freeDeliveryAbove: storeConfig.freeDeliveryAbove,
+        advancePercent: storeConfig.advancePercent,
+        paymentMode,
+      }),
+    [
+      subtotal,
+      discount,
+      fulfillmentType,
+      storeConfig.deliveryFee,
+      storeConfig.freeDeliveryAbove,
+      storeConfig.advancePercent,
+      paymentMode,
+    ],
+  );
+  const { deliveryFee, total, advanceAmount: advancePayable, balanceOnDelivery } = pricing;
 
   const applyPromoCode = async (codeToTry?: string) => {
     const code = (codeToTry ?? promoInput).trim().toUpperCase();
@@ -266,47 +279,48 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
         return;
       }
 
-      setPaymentFailure(null);
+      if (
+        data.paymentSession.mode === 'live_config' &&
+        data.paymentSession.razorpayKeyId
+      ) {
+        try {
+          const verifiedOrder = await runRazorpayLiveCheckout({
+            keyId: data.paymentSession.razorpayKeyId,
+            order: data.order,
+            razorpayOrderId: data.paymentSession.razorpayOrderId,
+            amountInr: data.paymentSession.amount,
+            paymentMode,
+            storeName: storeConfig.storeName,
+            accentColor: storeConfig.accentColor,
+            customerEmail: user.email,
+          });
+          onClearCart();
+          onOrderCompleted(verifiedOrder);
+        } catch (payErr) {
+          onClearCart();
+          onOrderPendingPayment(data.order);
+          setCheckoutError(
+            payErr instanceof Error
+              ? payErr.message
+              : 'Payment was not completed. Retry from Order Tracking.',
+          );
+        }
+        return;
+      }
+
       setPaymentSheet({
         order: data.order,
         razorpayOrderId: data.paymentSession.razorpayOrderId,
+        razorpayKeyId: data.paymentSession.razorpayKeyId,
         amount: data.paymentSession.amount,
         fullTotal: data.paymentSession.fullTotal,
+        paymentMode,
+        mode: data.paymentSession.mode,
       });
     } catch (err) {
       setCheckoutError(err instanceof Error ? err.message : 'Unable to create order.');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleConfirmUpiPayment = async (simulateFail = false) => {
-    if (!paymentSheet) return;
-    setVerifyingPayment(true);
-    setPaymentFailure(null);
-    try {
-      const res = await authFetch('/api/payments/verify', {
-        method: 'POST',
-        body: JSON.stringify({
-          orderId: paymentSheet.order.id,
-          razorpayOrderId: paymentSheet.razorpayOrderId,
-          method: selectedUpi,
-          paymentMode,
-          simulateFail,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setPaymentFailure(data.error || 'Payment failed. Please retry.');
-        return;
-      }
-      onClearCart();
-      setPaymentSheet(null);
-      onOrderCompleted(data.order);
-    } catch (err) {
-      setPaymentFailure(err instanceof Error ? err.message : 'Payment verification failed.');
-    } finally {
-      setVerifyingPayment(false);
     }
   };
 
@@ -485,7 +499,7 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                 </label>
                 <input
                   type="date"
-                  min={new Date().toISOString().slice(0, 10)}
+                  min={getStoreDateString()}
                   value={deliveryDate}
                   onChange={(e) => setDeliveryDate(e.target.value)}
                   className="w-full min-h-[44px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm text-[#1C1917] dark:text-neutral-100 focus:outline-none focus:border-[var(--brand-accent)]"
@@ -497,15 +511,20 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                   Time Slot
                 </label>
                 <select
-                  value={timeSlot}
+                  value={availableSlots.includes(timeSlot) ? timeSlot : ''}
                   onChange={(e) => setTimeSlot(e.target.value)}
+                  disabled={availableSlots.length === 0}
                   className="w-full min-h-[44px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm text-[#1C1917] dark:text-neutral-100 focus:outline-none focus:border-[var(--brand-accent)]"
                 >
-                  {DELIVERY_SLOTS.map((slot) => (
-                    <option key={slot} value={slot}>
-                      {slot}
-                    </option>
-                  ))}
+                  {availableSlots.length === 0 ? (
+                    <option value="">No slots left today — select tomorrow</option>
+                  ) : (
+                    availableSlots.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
             </div>
@@ -664,7 +683,7 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                   type="text"
                   value={promoInput}
                   onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                  placeholder="Enter code (e.g. LEO15)"
+                  placeholder={promos[0] ? `Enter code (e.g. ${promos[0].code})` : 'Enter coupon code'}
                   className="flex-1 min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num uppercase"
                 />
                 <button
@@ -780,7 +799,7 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
 
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || availableSlots.length === 0}
               onClick={handleCreateOrder}
               className="w-full min-h-[50px] rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
               style={{ backgroundColor: 'var(--brand-accent)' }}
@@ -805,105 +824,21 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
         </div>
       </div>
 
-      {/* UPI Advance Payment Checkout Modal */}
+      {/* UPI Advance Payment Checkout Modal (Test Mode) */}
       {paymentSheet && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4">
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-neutral-900 border border-[#E7E2DC] dark:border-neutral-800 p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-medium text-[#6B6560] dark:text-neutral-400 font-mono-num">
-                  Order {paymentSheet.order.orderNo}
-                </p>
-                <h3 className="font-display text-xl font-semibold text-[#1C1917] dark:text-neutral-100 mt-0.5">
-                  UPI Advance Checkout
-                </h3>
-              </div>
-              <div className="text-right">
-                <p className="text-[11px] text-[#6B6560] dark:text-neutral-400">Pay now</p>
-                <p className="text-xl font-bold font-mono-num" style={{ color: 'var(--brand-accent)' }}>
-                  {formatInr(paymentSheet.amount)}
-                </p>
-              </div>
-            </div>
-
-            {paymentFailure && (
-              <div className="mt-4 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{paymentFailure}</span>
-              </div>
-            )}
-
-            <div className="mt-5 space-y-2">
-              <p className="text-xs font-semibold text-[#57524E] dark:text-neutral-400">
-                Choose UPI App or Card
-              </p>
-              {UPI_APPS.map((appItem) => {
-                const active = selectedUpi === appItem.id;
-                return (
-                  <button
-                    key={appItem.id}
-                    type="button"
-                    onClick={() => setSelectedUpi(appItem.id)}
-                    className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between transition-colors cursor-pointer ${
-                      active
-                        ? 'border-[var(--brand-accent)] bg-[var(--brand-accent-soft)]'
-                        : 'border-[#E7E2DC] dark:border-neutral-700'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 text-left">
-                      {appItem.id === 'card' ? (
-                        <CreditCard className="h-4 w-4 text-[#57524E] dark:text-neutral-300" />
-                      ) : (
-                        <Smartphone className="h-4 w-4" style={{ color: 'var(--brand-accent)' }} />
-                      )}
-                      <div>
-                        <p className="text-sm font-semibold text-[#1C1917] dark:text-neutral-100">
-                          {appItem.name}
-                        </p>
-                        <p className="text-[11px] text-[#6B6560] dark:text-neutral-400">
-                          {appItem.sub}
-                        </p>
-                      </div>
-                    </div>
-                    {active && <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--brand-accent)' }} />}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 space-y-2.5">
-              <button
-                type="button"
-                disabled={verifyingPayment}
-                onClick={() => handleConfirmUpiPayment(false)}
-                className="w-full min-h-[48px] rounded-xl text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 cursor-pointer"
-                style={{ backgroundColor: 'var(--brand-accent)' }}
-              >
-                {verifyingPayment
-                  ? 'Verifying UPI payment signature…'
-                  : `Confirm & Pay ${formatInr(paymentSheet.amount)}`}
-              </button>
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={verifyingPayment}
-                  onClick={() => handleConfirmUpiPayment(true)}
-                  className="text-xs text-[#6B6560] hover:text-red-600 cursor-pointer"
-                >
-                  Simulate payment failure
-                </button>
-                <button
-                  type="button"
-                  disabled={verifyingPayment}
-                  onClick={() => setPaymentSheet(null)}
-                  className="text-xs font-medium text-[#6B6560] hover:text-[#1C1917] dark:hover:text-neutral-200 cursor-pointer"
-                >
-                  Pay later
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <PaymentCheckoutModal
+          session={paymentSheet}
+          onSuccess={(paidOrder) => {
+            onClearCart();
+            setPaymentSheet(null);
+            onOrderCompleted(paidOrder);
+          }}
+          onPayLater={(pendingOrder) => {
+            onClearCart();
+            setPaymentSheet(null);
+            onOrderPendingPayment(pendingOrder);
+          }}
+        />
       )}
     </div>
   );

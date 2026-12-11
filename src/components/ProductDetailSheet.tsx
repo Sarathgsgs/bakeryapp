@@ -134,15 +134,13 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
         <div className="flex items-center justify-between px-5 py-3 border-b border-[#EFEAE4] dark:border-neutral-800 shrink-0">
           <div className="flex items-center gap-2 text-xs text-[#6B6560] dark:text-neutral-400">
             <span
-              className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border ${
-                product.isEggless ? 'border-emerald-700' : 'border-amber-700'
-              }`}
+              className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border ${product.isEggless ? 'border-emerald-700' : 'border-amber-700'
+                }`}
               title={product.isEggless ? '100% Eggless' : 'Contains Egg'}
             >
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  product.isEggless ? 'bg-emerald-700' : 'bg-amber-700'
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${product.isEggless ? 'bg-emerald-700' : 'bg-amber-700'
+                  }`}
               />
             </span>
             <span>{product.isEggless ? 'Eggless' : 'Contains Egg'}</span>
@@ -162,7 +160,8 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
               className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#6B6560] hover:bg-[#F3EFEA] dark:hover:bg-neutral-800 cursor-pointer"
             >
               <Heart
-                className={`h-4 w-4 ${isWishlisted ? 'fill-[#D92D42] text-[#D92D42]' : ''}`}
+                className="h-4 w-4"
+                style={isWishlisted ? { fill: 'var(--brand-accent)', color: 'var(--brand-accent)' } : undefined}
               />
             </button>
             <button
@@ -228,11 +227,10 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                         key={v.id}
                         type="button"
                         onClick={() => setSelectedVariantId(v.id)}
-                        className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer ${
-                          active
+                        className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer ${active
                             ? 'border-[var(--brand-accent)] bg-[var(--brand-accent-soft)]'
                             : 'border-[#E7E2DC] dark:border-neutral-700 hover:border-[#CFC8C0] dark:hover:border-neutral-600'
-                        }`}
+                          }`}
                       >
                         <div className="text-xs font-semibold text-[#1C1917] dark:text-neutral-100 whitespace-nowrap">
                           {v.label}
@@ -332,11 +330,10 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => setCandles((c) => !c)}
-                    className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs transition-colors cursor-pointer ${
-                      candles
+                    className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs transition-colors cursor-pointer ${candles
                         ? 'border-[var(--brand-accent)] bg-[var(--brand-accent-soft)] text-[#1C1917] dark:text-neutral-100'
                         : 'border-[#E7E2DC] dark:border-neutral-700 text-[#57524E] dark:text-neutral-300'
-                    }`}
+                      }`}
                   >
                     <span className="inline-flex items-center gap-2 font-medium">
                       <Flame className="h-3.5 w-3.5" />
@@ -347,11 +344,10 @@ export const ProductDetailSheet: React.FC<ProductDetailSheetProps> = ({
                   <button
                     type="button"
                     onClick={() => setKnifeAndPlates((k) => !k)}
-                    className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs transition-colors cursor-pointer ${
-                      knifeAndPlates
+                    className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs transition-colors cursor-pointer ${knifeAndPlates
                         ? 'border-[var(--brand-accent)] bg-[var(--brand-accent-soft)] text-[#1C1917] dark:text-neutral-100'
                         : 'border-[#E7E2DC] dark:border-neutral-700 text-[#57524E] dark:text-neutral-300'
-                    }`}
+                      }`}
                   >
                     <span className="inline-flex items-center gap-2 font-medium">
                       <Utensils className="h-3.5 w-3.5" />

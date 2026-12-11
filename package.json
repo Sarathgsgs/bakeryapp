@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "tsx server.ts",
-    "build": "vite build",
+    "start": "node server.mjs --prod",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.mjs",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "db:push": "drizzle-kit push",
+    "test": "tsx --test tests/*.test.ts",
+    "clean": "rm -rf dist server.js server.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

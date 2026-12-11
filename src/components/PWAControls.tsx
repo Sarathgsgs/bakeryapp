@@ -26,6 +26,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   };
 
+  const isInsecureHttp =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1';
+
   return (
     <>
       {variant === 'card' ? (
@@ -117,16 +123,27 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <div className="flex items-start gap-3">
                     <span className="font-mono-num text-xs font-semibold text-[#6B6560] mt-0.5">01</span>
                     <p>
-                      <strong>Android (Chrome):</strong> Open the browser menu (three dots) and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                      <strong>Android (Chrome / Edge):</strong> Open the browser menu (three dots) and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
                     </p>
                   </div>
                   <div className="flex items-start gap-3">
                     <span className="font-mono-num text-xs font-semibold text-[#6B6560] mt-0.5">02</span>
                     <p>
+                      <strong>Desktop (Chrome / Edge):</strong> Click the <strong>Install</strong> icon in the address bar or open browser menu &rarr; <strong>Install {storeName}</strong>.
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <span className="font-mono-num text-xs font-semibold text-[#6B6560] mt-0.5">03</span>
+                    <p>
                       <strong>iPhone / iPad (Safari):</strong> Tap the <strong>Share</strong> icon and choose <strong>Add to Home Screen</strong>.
                     </p>
                   </div>
                 </div>
+              )}
+              {isInsecureHttp && (
+                <p className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                  Note: One-tap app installation requires hosting over <strong>HTTPS</strong>.
+                </p>
               )}
             </div>
 

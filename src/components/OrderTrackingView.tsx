@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  CreditCard,
   MapPin,
   Package,
   Printer,
@@ -12,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
+import { runRazorpayLiveCheckout } from '../lib/razorpayCheckout.ts';
 import {
   formatInr,
   ORDER_TIMELINE_STEPS,
@@ -20,6 +22,7 @@ import {
   type UserProfileDTO,
 } from '../shared/types.ts';
 import { CakeImage } from './CakeImage.tsx';
+import { PaymentCheckoutModal, type ActivePaymentSession } from './PaymentCheckoutModal.tsx';
 
 interface OrderTrackingViewProps {
   orders: OrderDTO[];
@@ -51,6 +54,8 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   const [reviewComment, setReviewComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [retryingPayment, setRetryingPayment] = useState(false);
+  const [retrySession, setRetrySession] = useState<ActivePaymentSession | null>(null);
 
   const activeOrder = useMemo(() => {
     if (orders.length === 0) return null;
@@ -100,6 +105,55 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
       setFeedbackMsg('Unable to submit review right now.');
     } finally {
       setSubmittingReview(false);
+    }
+  };
+
+  const handleRetryPayment = async (order: OrderDTO, paymentMode: 'advance' | 'full') => {
+    setRetryingPayment(true);
+    setFeedbackMsg(null);
+    try {
+      const res = await authFetch(`/api/orders/${order.id}/retry-payment`, {
+        method: 'POST',
+        body: JSON.stringify({ paymentMode }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.paymentSession) {
+        setFeedbackMsg(data.error || 'Could not start payment retry.');
+        return;
+      }
+
+      if (
+        data.paymentSession.mode === 'live_config' &&
+        data.paymentSession.razorpayKeyId
+      ) {
+        const verifiedOrder = await runRazorpayLiveCheckout({
+          keyId: data.paymentSession.razorpayKeyId,
+          order: data.order,
+          razorpayOrderId: data.paymentSession.razorpayOrderId,
+          amountInr: data.paymentSession.amount,
+          paymentMode,
+          storeName: storeConfig.storeName,
+          accentColor: storeConfig.accentColor,
+          customerEmail: user?.email,
+        });
+        onOrderUpdated(verifiedOrder);
+        setFeedbackMsg('UPI payment verified! Bakery kitchen has been notified.');
+        return;
+      }
+
+      setRetrySession({
+        order: data.order,
+        razorpayOrderId: data.paymentSession.razorpayOrderId,
+        razorpayKeyId: data.paymentSession.razorpayKeyId,
+        amount: data.paymentSession.amount,
+        fullTotal: data.paymentSession.fullTotal,
+        paymentMode,
+        mode: data.paymentSession.mode,
+      });
+    } catch (err) {
+      setFeedbackMsg(err instanceof Error ? err.message : 'Unable to complete payment.');
+    } finally {
+      setRetryingPayment(false);
     }
   };
 
@@ -385,6 +439,47 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
               </div>
             </div>
 
+            {/* Complete / Retry Pending Payment */}
+            {['pending', 'failed'].includes(activeOrder.paymentStatus) &&
+              activeOrder.status !== 'cancelled' && (
+                <div className="mt-5 rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                      <CreditCard className="h-3.5 w-3.5" />
+                      {activeOrder.paymentStatus === 'failed'
+                        ? 'Payment failed — retry to confirm your baking slot'
+                        : 'Awaiting advance payment to confirm with kitchen'}
+                    </p>
+                    <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+                      Advance due: {formatInr(activeOrder.advanceAmount)} · Full total: {formatInr(activeOrder.total)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={retryingPayment}
+                      onClick={() => handleRetryPayment(activeOrder, 'advance')}
+                      className="min-h-[40px] px-4 rounded-xl text-xs font-semibold text-white cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      style={{ backgroundColor: 'var(--brand-accent)' }}
+                    >
+                      {retryingPayment
+                        ? 'Opening…'
+                        : `Pay Advance ${formatInr(activeOrder.advanceAmount)}`}
+                    </button>
+                    {activeOrder.advanceAmount < activeOrder.total && (
+                      <button
+                        type="button"
+                        disabled={retryingPayment}
+                        onClick={() => handleRetryPayment(activeOrder, 'full')}
+                        className="min-h-[40px] px-3.5 rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold text-[#1C1917] dark:text-neutral-100 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        Pay Full {formatInr(activeOrder.total)}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
             {/* Ordered Items */}
             <div className="mt-5 pt-5 border-t border-[#EFEAE4] dark:border-neutral-800 space-y-3">
               <p className="text-xs font-semibold text-[#6B6560] dark:text-neutral-400">
@@ -495,6 +590,18 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
           )}
         </div>
       </div>
+
+      {retrySession && (
+        <PaymentCheckoutModal
+          session={retrySession}
+          onSuccess={(paidOrder) => {
+            setRetrySession(null);
+            onOrderUpdated(paidOrder);
+            setFeedbackMsg('UPI payment verified! Bakery kitchen has been notified.');
+          }}
+          onPayLater={() => setRetrySession(null)}
+        />
+      )}
     </div>
   );
 };
