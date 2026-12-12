@@ -1462,6 +1462,7 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                   type="text"
                   value={configForm.supportPhone}
                   onChange={(e) => setConfigForm({ ...configForm, supportPhone: e.target.value })}
+                  placeholder="+91 93611 52385"
                   className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm"
                 />
               </div>
@@ -1473,7 +1474,7 @@ export const OwnerConsoleView: React.FC<OwnerConsoleViewProps> = ({
                   type="text"
                   value={configForm.supportWhatsapp}
                   onChange={(e) => setConfigForm({ ...configForm, supportWhatsapp: e.target.value })}
-                  placeholder="919840144210"
+                  placeholder="919361152385"
                   className="w-full min-h-[42px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm font-mono-num"
                 />
               </div>

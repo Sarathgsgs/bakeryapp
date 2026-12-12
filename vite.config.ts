@@ -93,7 +93,7 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/manifest.webmanifest'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//, /^\/manifest\.webmanifest$/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/socket\.io\//, /^\/manifest\.webmanifest$/, /^\/__\//],
           runtimeCaching: [
             {
               urlPattern: /^\/src\/assets\/images\/.*/i,

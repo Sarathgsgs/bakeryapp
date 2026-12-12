@@ -1,11 +1,18 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  type Auth,
+  type User,
+  type UserCredential,
 } from 'firebase/auth';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
@@ -21,18 +28,63 @@ const firebaseConfig = {
 };
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+
+function createPersistentAuth(): Auth {
+  if (typeof window === 'undefined') {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createPersistentAuth();
 export const googleAuthProvider = new GoogleAuthProvider();
 
-if (typeof window !== 'undefined') {
-  getRedirectResult(auth).catch((err) => {
-    console.error('Redirect sign-in failed:', err);
+let redirectResultPromise: Promise<UserCredential | null> | null = null;
+
+export function waitForRedirectResult(): Promise<UserCredential | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!redirectResultPromise) {
+    redirectResultPromise = getRedirectResult(auth);
+  }
+  return redirectResultPromise;
+}
+
+export async function establishServerSession(fbUser: User): Promise<Response> {
+  const token = await fbUser.getIdToken();
+  return fetch('/api/auth/session', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ idToken: token }),
   });
 }
 
-export const signInWithGoogle = async () => {
+export async function clearServerSession(): Promise<void> {
   try {
-    return await signInWithPopup(auth, googleAuthProvider);
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+    });
+  } catch {
+    // ignore network error during client sign-out
+  }
+}
+
+export const signInWithGoogle = async (): Promise<UserCredential | null> => {
+  try {
+    const credential = await signInWithPopup(auth, googleAuthProvider);
+    await establishServerSession(credential.user).catch(() => null);
+    return credential;
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
     if (
@@ -46,19 +98,29 @@ export const signInWithGoogle = async () => {
   }
 };
 
-export const logOut = () => signOut(auth);
+export const logOut = async () => {
+  await clearServerSession();
+  await signOut(auth);
+};
 
-export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+export async function authFetch(
+  input: string,
+  init: RequestInit = {},
+  forceRefresh = false,
+): Promise<Response> {
   await auth.authStateReady();
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in to continue.');
-  }
-  const token = await user.getIdToken();
   const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
+  const user = auth.currentUser;
+  if (user) {
+    const token = await user.getIdToken(forceRefresh);
+    headers.set('Authorization', `Bearer ${token}`);
+  }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(input, { ...init, headers });
+  return fetch(input, {
+    ...init,
+    credentials: 'include',
+    headers,
+  });
 }

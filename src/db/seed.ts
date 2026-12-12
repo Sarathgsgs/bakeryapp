@@ -34,8 +34,8 @@ async function ensureTablesExist(): Promise<void> {
       free_delivery_above integer NOT NULL DEFAULT 1499,
       min_lead_hours integer NOT NULL DEFAULT 4,
       open_hours text NOT NULL DEFAULT '9:00 AM – 10:00 PM',
-      support_phone text NOT NULL DEFAULT '+91 98401 44210',
-      support_whatsapp text NOT NULL DEFAULT '919840144210',
+      support_phone text NOT NULL DEFAULT '+91 93611 52385',
+      support_whatsapp text NOT NULL DEFAULT '919361152385',
       default_city text NOT NULL DEFAULT 'Bengaluru',
       default_pincode text NOT NULL DEFAULT '560034',
       delivery_slots jsonb NOT NULL DEFAULT '["10:00 AM – 12:00 PM","12:00 PM – 2:00 PM","2:00 PM – 4:00 PM","4:00 PM – 6:00 PM","6:00 PM – 8:00 PM","8:00 PM – 10:00 PM"]'::jsonb,
@@ -255,6 +255,17 @@ async function runSeedInternal(): Promise<void> {
       enableCoupons: true,
       enableReviews: true,
     });
+  } else {
+    // Upgrade legacy template placeholder phone numbers without overwriting owner-customized numbers
+    await pool.query(
+      `UPDATE store_config
+       SET support_phone = $1,
+           support_whatsapp = $2,
+           updated_at = now()
+       WHERE support_phone IN ('+91 98401 44210', '9840144210', '919840144210')
+          OR support_whatsapp IN ('919840144210', '+91 98401 44210', '9840144210')`,
+      [clientConfig.supportPhone, clientConfig.supportWhatsapp],
+    );
   }
 
   const existingCats = await db.select({ value: count() }).from(categories);

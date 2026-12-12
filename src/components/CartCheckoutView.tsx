@@ -104,6 +104,26 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   const [customerNotes, setCustomerNotes] = useState('');
   const [paymentMode, setPaymentMode] = useState<'advance' | 'full'>('advance');
 
+  useEffect(() => {
+    if (!user) return;
+    setCustomerName((prev) => prev || user.name || '');
+    setCustomerPhone((prev) => prev || user.phone || '');
+    setAddrForm((prev) => ({
+      ...prev,
+      recipientName: prev.recipientName || user.name || '',
+      phone: prev.phone || user.phone || '',
+    }));
+  }, [user]);
+
+  useEffect(() => {
+    if (addresses.length === 0) return;
+    setSelectedAddressId((prev) => {
+      if (prev && addresses.some((a) => a.id === prev)) return prev;
+      return addresses.find((a) => a.isDefault)?.id ?? addresses[0].id;
+    });
+    setShowNewAddress(false);
+  }, [addresses]);
+
   const availableSlots = useMemo(
     () => getAvailableSlotsForDate(deliveryDate, configuredSlots, maxLeadHours),
     [deliveryDate, configuredSlots, maxLeadHours],
@@ -178,8 +198,13 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   };
 
   const handleSaveAddress = async () => {
+    const resolvedPhone = (addrForm.phone || customerPhone || user?.phone || '').trim();
     if (!addrForm.line1.trim() || !addrForm.city.trim() || !addrForm.pincode.trim()) {
       setCheckoutError('Please complete street address, city, and pincode.');
+      return;
+    }
+    if (resolvedPhone.length < 6) {
+      setCheckoutError('Please enter your 10-digit mobile number before saving the address.');
       return;
     }
     try {
@@ -188,7 +213,7 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
         body: JSON.stringify({
           ...addrForm,
           recipientName: addrForm.recipientName.trim() || customerName || user?.name || 'Customer',
-          phone: addrForm.phone.trim() || customerPhone || '9876543210',
+          phone: resolvedPhone,
           isDefault: addresses.length === 0,
         }),
       });
@@ -551,7 +576,7 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                   type="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="+91 98765 43210"
+                  placeholder="Enter 10-digit mobile number"
                   className="w-full min-h-[44px] rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-[#FAF8F6] dark:bg-neutral-950 px-3 text-sm text-[#1C1917] dark:text-neutral-100"
                 />
               </div>

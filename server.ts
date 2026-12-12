@@ -41,7 +41,14 @@ import {
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
 } from './src/lib/razorpay.ts';
-import { requireAuth, requireOwner, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  authenticateBySessionCookie,
+  authenticateWithFirebaseToken,
+  requireAuth,
+  requireOwner,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
+import { clearSessionCookie, setSessionCookie } from './src/lib/session.ts';
 import { createRateLimiter } from './src/middleware/rateLimit.ts';
 import { securityHeaders } from './src/middleware/security.ts';
 import { validateDeliverySchedule } from './src/shared/orderValidation.ts';
@@ -544,27 +551,35 @@ async function startServer() {
     generalApiLimiter(req, res, next);
   });
 
-  // Socket.IO authenticated room joins for live tracking
-  io.on('connection', (socket) => {
+  // Socket.IO authenticated room joins for live tracking (via cookie or Firebase token)
+  io.on('connection', async (socket) => {
+    const joinUserRooms = (dbUser: { id: number; role: string }) => {
+      socket.data.userId = dbUser.id;
+      socket.data.role = dbUser.role;
+      socket.join(`user:${dbUser.id}`);
+      if (dbUser.role === 'owner') {
+        socket.join('owners');
+      }
+      socket.emit('authenticated', { userId: dbUser.id, role: dbUser.role });
+    };
+
+    try {
+      const cookieUser = await authenticateBySessionCookie(socket.request.headers.cookie);
+      if (cookieUser) {
+        joinUserRooms(cookieUser);
+      }
+    } catch (err) {
+      console.error('Socket cookie auth failed:', err);
+    }
+
     socket.on('authenticate', async (payload: { token?: string }) => {
       if (!payload?.token) return;
       try {
-        const decoded = await adminAuth.verifyIdToken(payload.token);
-        await ensureSeeded();
-        const found = await db
-          .select()
-          .from(users)
-          .where(eq(users.uid, decoded.uid))
-          .limit(1);
-        if (found.length === 0) return;
-        const dbUser = found[0];
-        socket.data.userId = dbUser.id;
-        socket.data.role = dbUser.role;
-        socket.join(`user:${dbUser.id}`);
-        if (dbUser.role === 'owner') {
-          socket.join('owners');
+        const { dbUser } = await authenticateWithFirebaseToken(payload.token);
+        if (socket.data.userId === dbUser.id && socket.data.role === dbUser.role) {
+          return;
         }
-        socket.emit('authenticated', { userId: dbUser.id, role: dbUser.role });
+        joinUserRooms(dbUser);
       } catch (err) {
         console.error('Socket auth failed:', err);
       }
@@ -612,7 +627,7 @@ async function startServer() {
   // Dynamic PWA manifest reflecting live white-label store configuration without blocking on cold DB
   app.get('/manifest.webmanifest', (_req, res) => {
     if (!cachedBootstrap) {
-      void getBootstrapData().catch(() => {});
+      void getBootstrapData().catch(() => { });
     }
     const cfg = cachedBootstrap?.payload.storeConfig;
     const storeName = cfg?.storeName || clientConfig.storeName;
@@ -702,9 +717,48 @@ async function startServer() {
     }
   });
 
+  // Persistent first-party session management (survives reloads & installed PWA launches)
+  app.post('/api/auth/session', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    const bodyToken =
+      typeof (req.body as { idToken?: unknown })?.idToken === 'string'
+        ? (req.body as { idToken: string }).idToken.trim()
+        : '';
+    const token =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : bodyToken;
+
+    if (!token) {
+      res.status(400).json({ error: 'Authentication token is required.' });
+      return;
+    }
+
+    try {
+      const { dbUser } = await authenticateWithFirebaseToken(token);
+      setSessionCookie(req, res, {
+        userId: dbUser.id,
+        uid: dbUser.uid,
+        email: dbUser.email,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ user: dbUser });
+    } catch (error) {
+      console.error('POST /api/auth/session failed:', error);
+      res.status(401).json({ error: 'Session verification failed. Please sign in again.' });
+    }
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true });
+  });
+
   // Current Authenticated User Profile
   app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
     try {
+      res.setHeader('Cache-Control', 'no-store');
       res.json({ user: req.dbUser });
     } catch (error) {
       console.error('GET /api/me failed:', error);
@@ -1419,12 +1473,12 @@ async function startServer() {
       const [rows, totalRows] = await Promise.all([
         whereClause
           ? db
-              .select()
-              .from(orders)
-              .where(whereClause)
-              .orderBy(desc(orders.createdAt))
-              .limit(limit)
-              .offset(offset)
+            .select()
+            .from(orders)
+            .where(whereClause)
+            .orderBy(desc(orders.createdAt))
+            .limit(limit)
+            .offset(offset)
           : db.select().from(orders).orderBy(desc(orders.createdAt)).limit(limit).offset(offset),
         whereClause
           ? db.select({ value: count() }).from(orders).where(whereClause)

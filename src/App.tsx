@@ -9,7 +9,9 @@ import {
   Home,
   LayoutDashboard,
   Menu as MenuIcon,
+  MessageCircle,
   Package,
+  Phone,
   Search,
   Settings,
   ShoppingBag,
@@ -17,7 +19,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
-import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
+import { auth, authFetch, logOut, signInWithGoogle, waitForRedirectResult } from './lib/firebase.ts';
 import { applyBrandPaletteToDocument } from './shared/colorTheme.ts';
 import {
   DEFAULT_STORE_CONFIG,
@@ -54,10 +56,48 @@ function loadJsonStorage<T>(key: string, fallback: T): T {
   }
 }
 
+function saveJsonStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function removeStorage(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const VALID_CUSTOMER_TABS: CustomerTab[] = ['home', 'search', 'cart', 'orders', 'profile'];
+const VALID_OWNER_SECTIONS: OwnerSection[] = ['dashboard', 'orders', 'menu', 'settings'];
+
 export default function App() {
-  const [appMode, setAppMode] = useState<'customer' | 'owner'>('customer');
-  const [customerTab, setCustomerTab] = useState<CustomerTab>('home');
-  const [ownerSection, setOwnerSection] = useState<OwnerSection>('dashboard');
+  const [initialUser] = useState<UserProfileDTO | null>(() =>
+    loadJsonStorage<UserProfileDTO | null>('vb_user_v1', null),
+  );
+  const [initialUi] = useState<{
+    appMode?: 'customer' | 'owner';
+    customerTab?: CustomerTab;
+    ownerSection?: OwnerSection;
+  }>(() => loadJsonStorage('vb_ui_state_v1', {}));
+
+  const [appMode, setAppMode] = useState<'customer' | 'owner'>(() =>
+    initialUi.appMode === 'owner' && initialUser?.role === 'owner' ? 'owner' : 'customer',
+  );
+  const [customerTab, setCustomerTab] = useState<CustomerTab>(() =>
+    initialUi.customerTab && VALID_CUSTOMER_TABS.includes(initialUi.customerTab)
+      ? initialUi.customerTab
+      : 'home',
+  );
+  const [ownerSection, setOwnerSection] = useState<OwnerSection>(() =>
+    initialUi.ownerSection && VALID_OWNER_SECTIONS.includes(initialUi.ownerSection)
+      ? initialUi.ownerSection
+      : 'dashboard',
+  );
 
   const [storeConfig, setStoreConfig] = useState<StoreConfigDTO>(DEFAULT_STORE_CONFIG);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
@@ -67,9 +107,13 @@ export default function App() {
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [menuError, setMenuError] = useState<string | null>(null);
 
-  const [user, setUser] = useState<UserProfileDTO | null>(null);
-  const [addresses, setAddresses] = useState<AddressDTO[]>([]);
-  const [orders, setOrders] = useState<OrderDTO[]>([]);
+  const [user, setUser] = useState<UserProfileDTO | null>(initialUser);
+  const [addresses, setAddresses] = useState<AddressDTO[]>(() =>
+    initialUser ? loadJsonStorage<AddressDTO[]>('vb_addresses_v1', []) : [],
+  );
+  const [orders, setOrders] = useState<OrderDTO[]>(() =>
+    initialUser ? loadJsonStorage<OrderDTO[]>('vb_orders_v1', []) : [],
+  );
   const [ownerOrders, setOwnerOrders] = useState<OrderDTO[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
 
@@ -91,12 +135,48 @@ export default function App() {
 
   const socketRef = useRef<Socket | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const explicitSignOutRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3600);
   }, []);
+
+  const clearAccountState = useCallback(() => {
+    setUser(null);
+    setAddresses([]);
+    setOrders([]);
+    setOwnerOrders([]);
+    setAppMode('customer');
+    removeStorage('vb_user_v1');
+    removeStorage('vb_addresses_v1');
+    removeStorage('vb_orders_v1');
+  }, []);
+
+  // Sync navigation mode & tab so refreshing keeps the user's current screen
+  useEffect(() => {
+    saveJsonStorage('vb_ui_state_v1', { appMode, customerTab, ownerSection });
+  }, [appMode, customerTab, ownerSection]);
+
+  // Cache saved account summary, addresses, and recent orders locally for instant refresh & offline PWA
+  useEffect(() => {
+    if (user) {
+      saveJsonStorage('vb_user_v1', user);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) {
+      saveJsonStorage('vb_addresses_v1', addresses);
+    }
+  }, [user, addresses]);
+
+  useEffect(() => {
+    if (user) {
+      saveJsonStorage('vb_orders_v1', orders.slice(0, 25));
+    }
+  }, [user, orders]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -155,8 +235,17 @@ export default function App() {
 
   const fetchAuthenticatedData = useCallback(async () => {
     try {
-      const meRes = await authFetch('/api/me');
-      if (!meRes.ok) return;
+      let meRes = await authFetch('/api/me');
+      if (meRes.status === 401 && auth.currentUser) {
+        meRes = await authFetch('/api/me', {}, true);
+      }
+      if (meRes.status === 401) {
+        clearAccountState();
+        return;
+      }
+      if (!meRes.ok) {
+        return;
+      }
       const meData = await meRes.json();
       const profile: UserProfileDTO = meData.user;
       setUser(profile);
@@ -182,18 +271,26 @@ export default function App() {
         }
       }
     } catch (err) {
+      // Preserve saved local account session across offline launches or cold server wake-ups
       console.error('Failed to sync signed-in data:', err);
     }
-  }, []);
+  }, [clearAccountState]);
 
   // Initial menu bootstrap
   useEffect(() => {
     fetchBootstrap();
   }, [fetchBootstrap]);
 
-  // Firebase Auth listener + Socket.IO real-time sync
+  // Firebase Auth + Persistent Session Cookie + Socket.IO real-time sync
   useEffect(() => {
-    const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    let active = true;
+    let redirectSettled = false;
+
+    const socket = io({
+      path: '/socket.io',
+      transports: ['websocket', 'polling'],
+      withCredentials: true,
+    });
     socketRef.current = socket;
 
     const authenticateSocket = async () => {
@@ -246,26 +343,66 @@ export default function App() {
       showToast(`Order ${updated.orderNo}: ${getOrderStatusLabel(updated.status)}`);
     });
 
+    const initializeAuthSession = async () => {
+      try {
+        const redirectResult = await waitForRedirectResult();
+        if (active && redirectResult?.user) {
+          explicitSignOutRef.current = false;
+          showToast('Signed in & saved on this device.');
+        }
+      } catch (err: unknown) {
+        console.error('Redirect sign-in failed:', err);
+        const code = (err as { code?: string })?.code;
+        if (active && code === 'auth/unauthorized-domain') {
+          showToast(
+            'This domain is not authorized in Firebase Auth. Add it in Firebase Console -> Authentication -> Authorized domains.',
+          );
+        }
+      } finally {
+        redirectSettled = true;
+      }
+
+      if (!active) return;
+      await fetchAuthenticatedData();
+    };
+
+    void initializeAuthSession();
+
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
       if (fbUser) {
+        explicitSignOutRef.current = false;
         await fetchAuthenticatedData();
-        const token = await fbUser.getIdToken();
-        socket.emit('authenticate', { token });
-      } else {
-        setUser(null);
-        setAddresses([]);
-        setOrders([]);
-        setOwnerOrders([]);
-        setAppMode('customer');
+        try {
+          const token = await fbUser.getIdToken();
+          socket.emit('authenticate', { token });
+        } catch {
+          // socket cookie auth remains active
+        }
+      } else if (redirectSettled) {
+        if (explicitSignOutRef.current) {
+          clearAccountState();
+        } else {
+          // Verify whether a persistent HttpOnly session cookie is still active (e.g. PWA restart)
+          await fetchAuthenticatedData();
+        }
       }
     });
 
+    const handleOnline = () => {
+      void fetchBootstrap();
+      void fetchAuthenticatedData();
+    };
+    window.addEventListener('online', handleOnline);
+
     return () => {
+      active = false;
       if (menuJitterTimer) window.clearTimeout(menuJitterTimer);
+      window.removeEventListener('online', handleOnline);
       unsubAuth();
       socket.disconnect();
     };
-  }, [fetchBootstrap, fetchAuthenticatedData, showToast]);
+  }, [fetchBootstrap, fetchAuthenticatedData, clearAccountState, showToast]);
 
   // Refresh owner orders whenever Owner Mode is opened
   useEffect(() => {
@@ -297,9 +434,11 @@ export default function App() {
 
   const handleSignIn = async () => {
     try {
+      explicitSignOutRef.current = false;
       const result = await signInWithGoogle();
       if (result) {
-        showToast('Signed in successfully.');
+        await fetchAuthenticatedData();
+        showToast('Signed in & account saved on this device.');
       }
     } catch (err: unknown) {
       console.error('Sign in cancelled or failed:', err);
@@ -318,7 +457,9 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    explicitSignOutRef.current = true;
     await logOut();
+    clearAccountState();
     showToast('Signed out.');
   };
 
@@ -1080,6 +1221,36 @@ export default function App() {
                 </div>
               </section>
             )}
+
+            {/* Bakery Contact & Order Support Footer */}
+            <footer className="pt-6 border-t border-[#EAE5DF] dark:border-neutral-800 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold text-[#1C1917] dark:text-neutral-100">
+                  {storeConfig.storeName} · Custom Cake Support
+                </p>
+                <p className="text-xs text-[#6B6560] dark:text-neutral-400 mt-0.5">
+                  {storeConfig.openHours} · {storeConfig.supportPhone}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={`tel:${storeConfig.supportPhone.replace(/\s+/g, '')}`}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-[#E7E2DC] dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#F3EFEA] dark:hover:bg-neutral-800"
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  Call {storeConfig.supportPhone}
+                </a>
+                <a
+                  href={`https://wa.me/${storeConfig.supportWhatsapp.replace(/\D/g, '')}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  WhatsApp
+                </a>
+              </div>
+            </footer>
           </div>
         )}
       </main>
